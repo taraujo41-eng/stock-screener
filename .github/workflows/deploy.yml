@@ -23,6 +23,9 @@ jobs:
             mkdir -p conf
             git pull origin main
             docker compose up -d --build
+            echo "🧹 Cleaning up Trade #7 (AAPL) if open:"
+            docker exec stock_scanner_web curl -s -X POST http://127.0.0.1:5000/api/paper/close-position -H "Content-Type: application/json" -d '{"trade_id": 7, "exit_price": 10.50, "reason": "Manual Close (Webull Mobile)"}' || true
+            echo ""
             echo "✅ Verifying running containers:"
             docker ps
             echo "📊 Paper Trader Status:"

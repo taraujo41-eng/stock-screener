@@ -135,10 +135,10 @@ class PaperTrader:
         self.vwap_min_profit_pct = _cfg("PAPER_VWAP_MIN_PROFIT_PCT", "5", float)
         self.take_profit_pct = _cfg("PAPER_TAKE_PROFIT_PCT", "20", float)
         self.use_strategy_vwap_exits = _cfg("PAPER_USE_STRATEGY_VWAP_EXITS", "true", bool)
-        self.trailing_stop_enabled = _cfg("PAPER_TRAILING_STOP_ENABLED", "false", bool)
-        self.trailing_stop_activation_pct = _cfg("PAPER_TRAILING_STOP_ACTIVATION_PCT", "5.0", float)
-        self.trailing_stop_callback_pct = _cfg("PAPER_TRAILING_STOP_CALLBACK_PCT", "2.5", float)
-        self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "0.0", float)
+        self.trailing_stop_enabled = _cfg("PAPER_TRAILING_STOP_ENABLED", "true", bool)
+        self.trailing_stop_activation_pct = _cfg("PAPER_TRAILING_STOP_ACTIVATION_PCT", "10.0", float)
+        self.trailing_stop_callback_pct = _cfg("PAPER_TRAILING_STOP_CALLBACK_PCT", "3.0", float)
+        self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "5.0", float)
         self.max_hold_minutes = _cfg("PAPER_MAX_HOLD_MINUTES", "0", int)
         self.earliest_trade_mins = _cfg("EARLIEST_TRADE_TIME_MINS", "580", int)
         self.latest_trade_mins = _cfg("LATEST_TRADE_TIME_MINS", "690", int)
@@ -1422,15 +1422,30 @@ class PaperTrader:
                             positions_to_close.append((trade, "breakeven_stop", current_price))
                             continue
 
-                # 4. Fixed Option Take-Profit Target (only when strategy 8 EMA exits are disabled)
-                if not getattr(self, "use_strategy_vwap_exits", False) and current_price and entry_price > 0 and self.take_profit_pct > 0:
+                # 4. Option Take-Profit Target (Always active when option hits profit target)
+                if current_price and entry_price > 0 and self.take_profit_pct > 0:
                     if pnl_pct >= self.take_profit_pct:
-                        logger.info(
-                            f"[PaperTrader] 🎯 TAKE-PROFIT (Target Reached) on {trade['ticker']} | "
-                            f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%"
-                        )
-                        positions_to_close.append((trade, "take_profit", current_price))
-                        continue
+                        current_qty = trade.get("quantity", 1)
+                        if current_qty > 1 and not trade.get("tp1_hit"):
+                            trade["tp1_hit"] = True
+                            trade["runner_active"] = True
+                            trade["breakeven_locked"] = True
+                            trade_log_dirty = True
+                            scale_qty = max(1, current_qty // 2)
+                            logger.info(
+                                f"[PaperTrader] 🎯 TAKE-PROFIT (Scaled 50%) on {trade['ticker']} | "
+                                f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%. "
+                                f"Scaling out {scale_qty} contract(s). Runner protected by trailing stop."
+                            )
+                            positions_to_close.append((trade, "take_profit_scaled", current_price, scale_qty))
+                            continue
+                        elif not trade.get("runner_active"):
+                            logger.info(
+                                f"[PaperTrader] 🎯 TAKE-PROFIT (+{self.take_profit_pct:.1f}% Option Target Reached) on {trade['ticker']} | "
+                                f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%"
+                            )
+                            positions_to_close.append((trade, "take_profit", current_price))
+                            continue
 
                 # 5. Trailing Stop Protection
                 if self.trailing_stop_enabled and trade.get("peak_pnl_pct", 0) >= self.trailing_stop_activation_pct:

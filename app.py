@@ -1681,7 +1681,15 @@ def paper_close_position():
         if not matching:
             return jsonify({"error": f"Open trade #{trade_id} not found"}), 404
 
-        success = pt.close_position(matching[0], reason="Manual Close (Web App)")
+        exit_px = data.get("exit_price")
+        if exit_px is not None:
+            try:
+                exit_px = float(exit_px)
+            except (ValueError, TypeError):
+                exit_px = None
+        reason = data.get("reason") or "Manual Close (Web App)"
+
+        success = pt.close_position(matching[0], exit_price=exit_px, reason=reason)
         return jsonify({"ok": success, "trade_id": trade_id}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
