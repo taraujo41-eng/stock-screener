@@ -31,6 +31,12 @@ jobs:
             echo "📈 Open Positions:"
             docker exec stock_scanner_web curl -s http://127.0.0.1:5000/api/paper/positions || true
             echo ""
+            echo "📜 Recent Trades in Trade Log:"
+            docker exec stock_scanner_web python3 -c "import json; d=json.load(open('/app/scan_data/trade_log.json')); [print(t.get('id'), t.get('ticker'), t.get('type'), t.get('strike'), t.get('status'), 'Entry:', t.get('entry_price'), 'Exit:', t.get('exit_price'), 'PnL:', t.get('pnl'), 'Reason:', t.get('exit_reason'), 'Peak%:', t.get('peak_pnl_pct')) for t in d.get('trades', [])]" || true
+            echo ""
+            echo "🍏 AAPL Trade Record:"
+            docker exec stock_scanner_web python3 -c "import json; d=json.load(open('/app/scan_data/trade_log.json')); [print(json.dumps(t, indent=2)) for t in d.get('trades', []) if t.get('ticker') == 'AAPL']" || true
+            echo ""
             echo "🔐 Webull Session Status & Auto-Refresh:"
             docker exec stock_scanner_web curl -s --max-time 10 -X POST http://127.0.0.1:5000/api/webull/refresh || true
             echo ""
