@@ -1053,7 +1053,11 @@ class PaperTrader:
 
     def close_position(self, trade_record, exit_price=None, reason="manual", qty_to_close=None):
         """Sell to close an open option position (supports full or partial exit)."""
-        if not self._logged_in:
+        # Only enforce login if attempting to place a real order via Webull Paper Trading API
+        is_real_account = getattr(self, "_is_real_paper_account", False)
+        trade_is_real = (trade_record.get("mode") == "WEBULL_PAPER_API")
+        if (is_real_account or trade_is_real) and not self._logged_in:
+            logger.warning(f"[PaperTrader] Cannot close real Webull paper trade #{trade_record.get('id')}: not logged in.")
             return False
 
         try:
