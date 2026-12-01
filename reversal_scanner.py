@@ -5372,10 +5372,10 @@ RISK / REWARD PLAN:
         print(f"Error analyzing {ticker} for swing setup: {e}")
         return None
 
-def watchlist_scan(tickers, extended_hours=False, mode="watchlist"):
+def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=None):
     """
     - If mode == 'top50': Premarket High / Low Breakout Scan (5m candles).
-    - If mode == 'watchlist': A+ Swing Trade Scanner (Daily candles, 30-60 DTE Options).
+    - If mode == 'watchlist': Configurable 3-SD Bollinger Band Scanner (Daily candles).
     """
     _reset_progress(status="running", mode=mode)
     scan_progress["status"] = "running"
@@ -5383,12 +5383,13 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist"):
     start_time = time.time()
 
     total = len(tickers)
-    scan_title = "Top 50 Scan" if mode == "top50" else "Watchlist Swing Scan"
+    scan_title = "Top 50 Scan" if mode == "top50" else "Watchlist 3-SD BB Scan"
     prefix = "Top 50" if mode == "top50" else "Watchlist"
-    scan_subtitle = "Premarket High/Low Breakouts (5m candles)" if mode == "top50" else "A+ Swing Trade criteria (Daily candles, 30-60 DTE Options)"
-    print(f"  [{scan_title}] Running {scan_subtitle}...")
 
     if mode == "top50":
+        scan_subtitle = "Premarket High/Low Breakouts (5m candles)"
+        print(f"  [{scan_title}] Running {scan_subtitle}...")
+
         def _on_dl_progress(i, tot, sym):
             pct = int((i / tot) * 35) if tot else 0
             _update_progress("downloading", f"Downloading {prefix}: {sym} (5m candles)...", i, tot, ticker=sym, found=0, pct=pct)
@@ -5416,40 +5417,37 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist"):
                 print(f"Error analyzing {sym} in {scan_title}: {e}")
                 continue
     else:
-        # A+ SWING TRADE SCANNER (Watchlist Only)
+        # 3-SD BOLLINGER BAND SCANNER (Watchlist Only)
+        from bb_3sd_scanner import normalize_bb_config, analyze_3sd_bollinger_band
+
+        cfg = normalize_bb_config(bb_config)
+        scan_subtitle = (
+            f"3-SD Bollinger Bands ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})"
+        )
+        print(f"  [{scan_title}] Running {scan_subtitle}...")
+
         def _on_dl_progress(i, tot, sym):
-            pct = int((i / tot) * 30) if tot else 0
+            pct = int((i / tot) * 35) if tot else 0
             _update_progress("downloading", f"Downloading {prefix}: {sym} (Daily candles)...", i, tot, ticker=sym, found=0, pct=pct)
 
-        # 1. Download daily candles (~52 weeks = 260 trading bars)
+        lookback_days = max(120, cfg["length"] * 4)
         candle_data = fetch_batch_concurrent(
-            tickers, days=260, max_workers=20,
+            tickers, days=lookback_days, max_workers=20,
             on_progress=_on_dl_progress, delay=0.01, interval="1d", includePrePost="false"
         )
 
-        # 2. Batch fetch quotes (market cap, earnings, quote info)
-        _update_progress("prefilter", "Screening liquidity, market caps & earnings...", 0, total, pct=32)
-        quotes_data = {}
-        try:
-            from data_fetcher import fetch_quotes_batch
-            quotes_data = fetch_quotes_batch(tickers, max_workers=15)
-        except Exception as e:
-            print(f"Error batch fetching quotes: {e}")
-
-        # 3. Market sentiment
         market_sentiment = get_market_sentiment(force=True)
         scan_progress.update({"market_sentiment": market_sentiment})
         results = []
 
         for i, sym in enumerate(tickers):
             pct = 35 + int((i / total) * 60) if total else 95
-            _update_progress("analyzing", f"Analyzing {prefix}: {sym} (A+ Swing Setup)...", i, total, ticker=sym, found=len(results), pct=pct)
+            _update_progress("analyzing", f"Analyzing {prefix}: {sym} (3-SD Bollinger Band)...", i, total, ticker=sym, found=len(results), pct=pct)
             try:
                 df = candle_data.get(sym)
-                if df is None or len(df) < 40:
+                if df is None or df.empty:
                     continue
-                q = quotes_data.get(sym)
-                r = _analyze_swing_trade_setup(sym, df, quote=q, market_sentiment=market_sentiment)
+                r = analyze_3sd_bollinger_band(sym, df, config=cfg, market_sentiment=market_sentiment)
                 if r:
                     results.append(r)
             except Exception as e:
@@ -5469,8 +5467,15 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist"):
     if not results:
         return pd.DataFrame()
 
-    df = pd.DataFrame(results).sort_values(by="Score", ascending=False)
+    df = pd.DataFrame(results)
+    if "Z_Score" in df.columns:
+        df["_abs_z"] = df["Z_Score"].abs()
+        df = df.sort_values(by=["Score", "_abs_z"], ascending=[False, False]).drop(columns=["_abs_z"])
+    else:
+        df = df.sort_values(by="Score", ascending=False)
     df.attrs["market_sentiment"] = market_sentiment
+    if mode != "top50":
+        df.attrs["bb_config"] = cfg
     return df
 
 

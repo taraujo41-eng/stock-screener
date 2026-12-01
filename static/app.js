@@ -36,13 +36,118 @@ function fmtEta(seconds) {
 function updateModeDesc() {
   const desc = document.getElementById("modeDesc");
   const subtitle = document.getElementById("headerSubtitle");
-  if (desc) desc.textContent = "Watchlist: Daily A+ Swing • Bot: 5m PM Breakouts • Retest: 5m VWAP / 8 EMA";
-  if (subtitle) subtitle.textContent = "A+ Swing & 5m PMB Scanner";
+  if (desc) desc.textContent = "Watchlist: Daily 3-SD Bollinger Bands • Bot: 5m PM Breakouts • Retest: 5m VWAP / 8 EMA";
+  if (subtitle) subtitle.textContent = "3-SD BB & 5m PMB Scanner";
+}
+
+function showBBConfigMsg(msg, isError = false) {
+  const el = document.getElementById("bbConfigMsg");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  el.style.color = isError ? "#f87171" : "#34d399";
+}
+
+function populateBBConfigForm(cfg) {
+  if (!cfg) return;
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && v !== undefined && v !== null) el.value = v;
+  };
+  const setChk = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = Boolean(v);
+  };
+  setVal("bbLength", cfg.length);
+  setVal("bbMult", cfg.mult);
+  setVal("bbScanMode", cfg.scan_mode);
+  setVal("bbMinPrice", cfg.min_price);
+  setVal("bbMinAvgVol", cfg.min_avg_volume);
+  setVal("bbVolMult", cfg.vol_multiplier);
+  setVal("bbRsiLength", cfg.rsi_length);
+  setChk("bbRequireCloseInside", cfg.require_close_inside);
+  setChk("bbUseVolSpike", cfg.use_volume_spike);
+  setChk("bbUseRsiFilter", cfg.use_rsi_filter);
+}
+
+function readBBConfigForm() {
+  const num = (id, fallback) => {
+    const v = Number(document.getElementById(id)?.value);
+    return Number.isFinite(v) ? v : fallback;
+  };
+  return {
+    length: num("bbLength", 20),
+    mult: num("bbMult", 3.0),
+    scan_mode: document.getElementById("bbScanMode")?.value || "both",
+    min_price: num("bbMinPrice", 5.0),
+    min_avg_volume: num("bbMinAvgVol", 500000),
+    vol_multiplier: num("bbVolMult", 1.5),
+    rsi_length: num("bbRsiLength", 14),
+    require_close_inside: Boolean(document.getElementById("bbRequireCloseInside")?.checked),
+    use_volume_spike: Boolean(document.getElementById("bbUseVolSpike")?.checked),
+    use_rsi_filter: Boolean(document.getElementById("bbUseRsiFilter")?.checked),
+  };
+}
+
+async function loadWatchlistBBConfig() {
+  try {
+    const res = await fetch(`/api/watchlist/bb-config?t=${Date.now()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.ok && data.config) {
+      populateBBConfigForm(data.config);
+    }
+  } catch (e) {
+    console.error("Failed to load 3-SD BB config:", e);
+  }
+}
+
+async function saveWatchlistBBConfig(runAfterSave = false) {
+  try {
+    const payload = readBBConfigForm();
+    const res = await fetch("/api/watchlist/bb-config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "Failed to save 3-SD BB settings");
+    }
+    populateBBConfigForm(data.config);
+    showBBConfigMsg("3-SD Bollinger Band settings saved.");
+    if (runAfterSave) {
+      closeCriteriaModal();
+      runScan("watchlist");
+    }
+  } catch (e) {
+    showBBConfigMsg(e.message, true);
+  }
+}
+
+async function resetWatchlistBBConfig() {
+  try {
+    const res = await fetch("/api/watchlist/bb-config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reset: true }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "Failed to reset settings");
+    }
+    populateBBConfigForm(data.config);
+    showBBConfigMsg("Reset to default 3-SD Bollinger Band settings.");
+  } catch (e) {
+    showBBConfigMsg(e.message, true);
+  }
 }
 
 function openCriteriaModal() {
   const modal = document.getElementById("criteriaModal");
   if (modal) modal.classList.remove("hidden");
+  document.getElementById("bbConfigMsg")?.classList.add("hidden");
+  loadWatchlistBBConfig();
 }
 
 function closeCriteriaModal() {
@@ -147,7 +252,7 @@ async function fetchLiveMarketSentiment(force = false, isBackground = false) {
 
 async function loadLastWatchlistScan() {
   const scanBtn = document.getElementById("scanBtn");
-  if (scanBtn) scanBtn.querySelector(".scan-btn__text").textContent = "📋 Scan Watchlist (Swing A+)";
+  if (scanBtn) scanBtn.querySelector(".scan-btn__text").textContent = "📋 Scan Watchlist (3-SD BB)";
   try {
     showSkeleton();
     const res = await fetch("/api/scan/watchlist/results");
@@ -166,8 +271,8 @@ async function loadLastWatchlistScan() {
   document.getElementById("results").innerHTML = `
     <div class="empty-state">
       <div class="empty-state__icon">🎯</div>
-      <div class="empty-state__title">A+ Swing Trade Scanner Ready</div>
-      <div class="empty-state__text">Tap <b>Scan Watchlist (Swing A+)</b> to screen for Mega/Large-Cap swing trade setups<br>(8 EMA Pullbacks, Breakouts, 3SD Reversals &amp; 52w High/Low Setups with 30-60 DTE Options)</div>
+      <div class="empty-state__title">3-SD Bollinger Band Scanner Ready</div>
+      <div class="empty-state__text">Tap <b>Scan Watchlist (3-SD BB)</b> to scan for Lower &amp; Upper 3-Standard-Deviation Bollinger Band touches/pierces<br>(Adjustable via <b>Rules</b>: length, SD mult, price/volume liquidity, volume spike &amp; RSI)</div>
     </div>
   `;
   hideAuxUI();
@@ -202,7 +307,8 @@ function showSkeleton() {
 // ── Build a single card ────────────────────────────────────
 
 function buildCard(item, index) {
-  const isSwingTrade = Boolean(item["Setup Type"] || item["Pre-Trade Log"]);
+  const is3sdBB = Boolean(item["Is_3SD_BB"]);
+  const isSwingTrade = !is3sdBB && Boolean(item["Setup Type"] || item["Pre-Trade Log"]);
 
   const parseSignals = (str) => {
     if (!str || str === "—") return [];
@@ -311,7 +417,53 @@ function buildCard(item, index) {
   };
 
   let techGridHtml = "";
-  if (isSwingTrade) {
+  if (is3sdBB) {
+    const isLowerBand = item["Band Side"] === "lower" || item.Direction === "Bullish";
+    const zVal = item["Z_Score"] !== undefined ? `${item["Z_Score"] > 0 ? '+' : ''}${Number(item["Z_Score"]).toFixed(2)}σ` : "—";
+    const zCls = isLowerBand ? "tech-chip__value--green" : "tech-chip__value--red";
+    const bbLen = item["BB Length"] || 20;
+    const bbMult = item["BB Mult"] || 3;
+    const rsiLen = item["RSI Length"] || 14;
+    const upperStr = item["BB Upper"] !== undefined ? `$${Number(item["BB Upper"]).toFixed(2)}` : "—";
+    const midStr = item["BB Middle"] !== undefined ? `$${Number(item["BB Middle"]).toFixed(2)}` : "—";
+    const lowerStr = item["BB Lower"] !== undefined ? `$${Number(item["BB Lower"]).toFixed(2)}` : "—";
+    techGridHtml = `
+      <div class="card__tech-grid">
+        <div class="tech-chip">
+          <span class="tech-chip__label">Upper ${bbMult}σ</span>
+          <span class="tech-chip__value ${!isLowerBand ? 'tech-chip__value--red' : ''}">${upperStr}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">Mid (${bbLen} SMA)</span>
+          <span class="tech-chip__value">${midStr}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">Lower ${bbMult}σ</span>
+          <span class="tech-chip__value ${isLowerBand ? 'tech-chip__value--green' : ''}">${lowerStr}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">Z-Score</span>
+          <span class="tech-chip__value ${zCls}">${zVal}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">Avg Vol (${bbLen}D)</span>
+          <span class="tech-chip__value">${fmtVolume(item["Avg Volume"] || item.Volume || 0)}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">RVOL</span>
+          <span class="tech-chip__value ${rvolClass}">${rvolVal}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">RSI(${rsiLen})</span>
+          <span class="tech-chip__value ${rsi <= 30 ? 'tech-chip__value--green' : (rsi >= 70 ? 'tech-chip__value--red' : '')}">${rsi !== null && rsi !== undefined ? Number(rsi).toFixed(1) : '—'}</span>
+        </div>
+        <div class="tech-chip">
+          <span class="tech-chip__label">Bar Time</span>
+          <span class="tech-chip__value">${item["Bar Timestamp"] || item["Setup Time"] || '—'}</span>
+        </div>
+      </div>
+    `;
+  } else if (isSwingTrade) {
     const is50Bull = item["SMA50 Alignment"] && item["SMA50 Alignment"].includes("Bullish");
     const isEmaBull = item["EMA8_vs_EMA21"] && item["EMA8_vs_EMA21"].includes("Bullish");
     const high52wCls = item["Near_52W_High"] ? "tech-chip__value--amber" : "";
@@ -436,14 +588,22 @@ function buildCard(item, index) {
     ? `<span class="swing-52w-pill ${status52w.includes('High') ? 'swing-52w-pill--high' : 'swing-52w-pill--low'}">📏 ${status52w} (${(status52w.includes('High') ? item["Dist_52W_High"] : item["Dist_52W_Low"]) > 0 ? '+' : ''}${(status52w.includes('High') ? item["Dist_52W_High"] : item["Dist_52W_Low"])?.toFixed?.(1) ?? '0.0'}%)</span>`
     : "";
 
-  const swingMetaLine = isSwingTrade ? `
+  const bbMetaLine = is3sdBB ? `
+    <div class="swing-card-meta-line">
+      <span class="swing-setup-badge ${item["Band Side"] === "lower" ? "bb-trigger-badge--lower" : "bb-trigger-badge--upper"}">⚡ ${item["Band Trigger"] || item["Setup Type"]}</span>
+      <span class="swing-sector-pill">📏 Z: ${item["Z_Score"] >= 0 ? '+' : ''}${Number(item["Z_Score"] || 0).toFixed(2)}σ</span>
+      <span class="swing-mcap-pill">🏢 ${item.Sector || 'Equities'}</span>
+    </div>
+  ` : "";
+
+  const swingMetaLine = is3sdBB ? bbMetaLine : (isSwingTrade ? `
     <div class="swing-card-meta-line">
       <span class="swing-setup-badge">⚡ ${item["Setup Type"]}</span>
       ${pill52w}
       <span class="swing-sector-pill">🏢 ${item.Sector || 'Equities'}</span>
       <span class="swing-mcap-pill">💰 ${item["Market Cap"] || '>= $10B'}</span>
     </div>
-  ` : "";
+  ` : "");
 
   const patternBadges = patternsList.length ? `
     <div class="card__patterns">
@@ -492,7 +652,7 @@ function buildCard(item, index) {
             <span class="trade-level__value trade-level__value--sl">${typeof item["Stop Loss"] === 'number' ? '$' + item["Stop Loss"].toFixed(2) : (item["Stop Loss"] || '-20% SL')}</span>
           </div>
           <div class="trade-level">
-            <span class="trade-level__label">${item["Target 2"] ? 'Target 1 (Trim)' : 'Target'}</span>
+            <span class="trade-level__label">${item["Target 2"] ? 'Target 1 (Trim)' : (is3sdBB ? 'Mean Target (SMA)' : 'Target')}</span>
             <span class="trade-level__value trade-level__value--target">${typeof item["Profit Target"] === 'number' ? '$' + item["Profit Target"].toFixed(2) : (item["Profit Target"] || '+20% TP')}</span>
           </div>
           ${item["Target 2"] ? `
@@ -1107,7 +1267,9 @@ function displayResults(data) {
     badge.textContent = `📊 Daily RSI Divergence — Watchlist (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "watchlist") {
-    badge.textContent = `🎯 A+ Swing Trade Scanner — Watchlist (${data.count || 0} setups)`;
+    const bbCfg = data.bb_config;
+    const cfgHint = bbCfg ? ` (${bbCfg.length} SMA ± ${bbCfg.mult}σ, ${bbCfg.scan_mode})` : "";
+    badge.textContent = `🎯 3-SD Bollinger Band — Watchlist${cfgHint} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.tickers_scanned) {
     badge.textContent = `Scanned ${data.tickers_scanned.toLocaleString()} tickers`;
@@ -1193,7 +1355,7 @@ function displayResults(data) {
       emptyText = "No options meeting all criteria right now.";
     } else if (currentResultMode === "watchlist") {
       emptyTitle = "All clear";
-      emptyText = "No A+ swing trade setups meeting strict criteria right now.";
+      emptyText = "No 3-SD Bollinger Band touches or pierces matched your current Watchlist filters.";
     } else {
       emptyTitle = "All clear";
       emptyText = "No reversal setups found right now.";

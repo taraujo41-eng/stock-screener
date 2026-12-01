@@ -24,6 +24,7 @@ from reversal_scanner import (
     scan_progress, _reset_progress,
     get_market_sentiment
 )
+from bb_3sd_scanner import DEFAULT_BB_3SD_CONFIG, normalize_bb_config
 from datetime import datetime, timedelta
 import time
 import socket
@@ -90,6 +91,7 @@ OPTIONS_RESULTS_FILE = os.path.join(SCAN_DATA_DIR, "last_options_scan.json")
 OPTIONS_SPREADS_RESULTS_FILE = os.path.join(SCAN_DATA_DIR, "last_options_spreads_scan.json")
 WATCHLIST_FILE = os.path.join(SCAN_DATA_DIR, "watchlist.json")
 WATCHLIST_RESULTS_FILE = os.path.join(SCAN_DATA_DIR, "last_watchlist_scan.json")
+WATCHLIST_BB_CONFIG_FILE = os.path.join(SCAN_DATA_DIR, "watchlist_bb_config.json")
 OPTIONS_WATCHLIST_RESULTS_FILE = os.path.join(SCAN_DATA_DIR, "last_options_watchlist_scan.json")
 UNUSUAL_OPTIONS_RESULTS_FILE = os.path.join(SCAN_DATA_DIR, "last_unusual_options_scan.json")
 TOP_50_RESULTS_FILE = os.path.join(SCAN_DATA_DIR, "last_top50_scan.json")
@@ -169,6 +171,28 @@ def save_watchlist(tickers):
         print(f"Failed to save watchlist to {WATCHLIST_FILE}: {e}")
 
 user_watchlist = load_watchlist()
+
+def load_watchlist_bb_config():
+    """Load persisted 3-SD Bollinger Band config for Watchlist scans."""
+    if os.path.exists(WATCHLIST_BB_CONFIG_FILE):
+        try:
+            with open(WATCHLIST_BB_CONFIG_FILE, "r") as f:
+                data = json.load(f)
+            return normalize_bb_config(data)
+        except Exception:
+            pass
+    return normalize_bb_config()
+
+def save_watchlist_bb_config(cfg):
+    """Persist normalized 3-SD Bollinger Band config to disk."""
+    norm = normalize_bb_config(cfg)
+    try:
+        os.makedirs(os.path.dirname(WATCHLIST_BB_CONFIG_FILE), exist_ok=True)
+        with open(WATCHLIST_BB_CONFIG_FILE, "w") as f:
+            json.dump(norm, f, indent=2)
+    except Exception as e:
+        print(f"Failed to save 3-SD BB config to {WATCHLIST_BB_CONFIG_FILE}: {e}")
+    return norm
 
 def load_last_scan(filepath=THREE_SIGMA_RESULTS_FILE):
     """Load the last scan results from file."""
@@ -603,25 +627,54 @@ def scan_rsidiv_results():
 
 # ── API: Watchlist Scan ─────────────────────────────────────────────
 
+@app.route("/api/watchlist/bb-config", methods=["GET", "POST"])
+def watchlist_bb_config():
+    """Get or update the configurable 3-SD Bollinger Band parameters for Watchlist scans."""
+    if request.method == "GET":
+        return jsonify({
+            "ok": True,
+            "config": load_watchlist_bb_config(),
+            "defaults": normalize_bb_config(DEFAULT_BB_3SD_CONFIG),
+        })
+
+    data = request.get_json(silent=True) or {}
+    if data.get("reset"):
+        cfg = save_watchlist_bb_config(DEFAULT_BB_3SD_CONFIG)
+    else:
+        current = load_watchlist_bb_config()
+        merged = dict(current)
+        merged.update(data)
+        cfg = save_watchlist_bb_config(merged)
+    return jsonify({"ok": True, "config": cfg})
+
+
 @app.route("/api/scan/watchlist", methods=["POST"])
 def scan_watchlist():
-    """Start a watchlist reversal scan in the background."""
+    """Start a watchlist 3-SD Bollinger Band scan in the background."""
     if not _acquire_scan("Watchlist-User"):
         return _scan_conflict_response()
     scan_id = str(int(time.time() * 1000))
     _reset_progress(status="running", mode="watchlist", scan_id=scan_id)
-    scan_progress["phase_label"] = "Initiating Watchlist A+ Swing Trade scan (Daily Chart, 30-60 DTE Options)..."
 
     data = request.get_json(silent=True) or {}
     extended_hours = data.get("extended_hours", False)
+    cfg = load_watchlist_bb_config()
+    if isinstance(data.get("bb_config"), dict):
+        merged = dict(cfg)
+        merged.update(data["bb_config"])
+        cfg = normalize_bb_config(merged)
+
+    scan_progress["phase_label"] = (
+        f"Initiating Watchlist 3-SD Bollinger Band scan ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})..."
+    )
 
     def _run():
         try:
             et_tz = get_ny_timezone()
             current_watchlist = load_watchlist()
             with open("/tmp/scan_debug.log", "a") as f:
-                f.write(f"[{datetime.now()}] Scan started for {len(current_watchlist)} tickers\n")
-            df = watchlist_scan(current_watchlist, extended_hours=extended_hours)
+                f.write(f"[{datetime.now()}] 3-SD BB Scan started for {len(current_watchlist)} tickers\n")
+            df = watchlist_scan(current_watchlist, extended_hours=extended_hours, bb_config=cfg)
             if not df.empty:
                 df = df[df["Ticker"].isin(current_watchlist)]
             raw_records = df.to_dict(orient="records") if not df.empty else []
@@ -633,6 +686,7 @@ def scan_watchlist():
                 "scan_id": scan_id,
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(clean_records),
+                "bb_config": cfg,
                 "market_sentiment": mkt_sentiment,
                 "results": clean_records,
             }
@@ -641,7 +695,7 @@ def scan_watchlist():
             scan_progress["status"] = "done"
             scan_progress["mode"] = "watchlist"
             with open("/tmp/scan_debug.log", "a") as f:
-                f.write(f"[{datetime.now()}] Scan completed with {len(clean_records)} signals\n")
+                f.write(f"[{datetime.now()}] 3-SD BB Scan completed with {len(clean_records)} signals\n")
         except BaseException as e:
             import traceback
             tb_str = traceback.format_exc()
@@ -655,7 +709,7 @@ def scan_watchlist():
             _release_scan()
 
     threading.Thread(target=_run, daemon=False).start()
-    return jsonify({"ok": True, "scan_id": scan_id, "message": "Watchlist A+ Swing Trade scan started"})
+    return jsonify({"ok": True, "scan_id": scan_id, "bb_config": cfg, "message": "Watchlist 3-SD Bollinger Band scan started"})
 
 @app.route("/api/scan/watchlist/log", methods=["GET"])
 def get_scan_debug_log():
@@ -669,10 +723,12 @@ def scan_watchlist_sync():
     """Run a synchronous mini watchlist scan for diagnostic testing."""
     try:
         current_watchlist = load_watchlist()[:5]
-        df = watchlist_scan(current_watchlist, extended_hours=False)
+        cfg = load_watchlist_bb_config()
+        df = watchlist_scan(current_watchlist, extended_hours=False, bb_config=cfg)
         return jsonify({
             "ok": True,
             "tickers": current_watchlist,
+            "bb_config": cfg,
             "count": len(df) if not df.empty else 0,
             "results": df.to_dict(orient="records") if not df.empty else []
         })
@@ -689,7 +745,8 @@ def debug_watchlist_scan():
     """Diagnostic route: run watchlist scan synchronously and return raw output or exception trace."""
     try:
         current_watchlist = load_watchlist()
-        df = watchlist_scan(current_watchlist[:10], extended_hours=False)
+        cfg = load_watchlist_bb_config()
+        df = watchlist_scan(current_watchlist[:10], extended_hours=False, bb_config=cfg)
         raw_records = df.to_dict(orient="records") if not df.empty else []
         clean_records = sanitize_for_json(raw_records)
         return jsonify({

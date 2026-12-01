@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icon.png">
   <link rel="icon" href="/icon.png">
-  <link rel="stylesheet" href="/style.css?v=7.0">
+  <link rel="stylesheet" href="/style.css?v=8.0">
   <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
 </head>
 <body>
@@ -32,7 +32,7 @@
         </div>
         <div class="header__titles">
           <h1 class="header__title">Stock Scanner</h1>
-          <p class="header__subtitle" id="headerSubtitle">A+ Swing &amp; 5m PMB Scanner</p>
+          <p class="header__subtitle" id="headerSubtitle">3-SD BB &amp; 5m PMB Scanner</p>
         </div>
       </div>
       <div class="header-actions">
@@ -55,7 +55,7 @@
     <div id="scannerView">
       <!-- Compact Scanner Mode Line -->
       <div class="mode-info">
-        <p class="mode-desc" id="modeDesc">Watchlist: Daily A+ Swing • Bot: 5m PM Breakouts • Retest: 5m VWAP / 8 EMA</p>
+        <p class="mode-desc" id="modeDesc">Watchlist: Daily 3-SD Bollinger Bands • Bot: 5m PM Breakouts • Retest: 5m VWAP / 8 EMA</p>
       </div>
 
       <!-- Market Sentiment Live Card -->
@@ -122,10 +122,10 @@
 
       <!-- Scan Buttons Grid -->
       <div class="scan-grid">
-        <button class="scan-btn" id="scanBtn" onclick="runScan('watchlist')" title="A+ Swing Trade Scanner: 8 EMA Pullback, Breakout, 3SD Reversals &amp; 52w High/Low Setups (30-60 DTE Options)">
+        <button class="scan-btn" id="scanBtn" onclick="runScan('watchlist')" title="3-SD Bollinger Band Watchlist Scanner: Lower/Upper 3-SD Touches &amp; Pierces with Liquidity, Volume Spike &amp; RSI Filters">
           <div class="scan-btn__spinner"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          <span class="scan-btn__text">Watchlist Swing</span>
+          <span class="scan-btn__text">Watchlist 3-SD BB</span>
         </button>
         <button class="scan-btn scan-btn--top50" id="scanTop50Btn" onclick="runScan('top50')">
           <div class="scan-btn__spinner"></div>
@@ -225,7 +225,7 @@
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
           </div>
           <div class="empty-state__title">Ready to scan</div>
-          <div class="empty-state__text">Choose a mode above to scan your tickers<br>for A+ Swing &amp; 5m PMB setups</div>
+          <div class="empty-state__text">Choose a mode above to scan your tickers<br>for 3-SD Bollinger Band &amp; 5m PMB setups</div>
         </div>
       </div>
     </div>
@@ -742,59 +742,84 @@
     </div>
   </div>
 
-  <!-- A+ Swing Trade Scanner Criteria Modal Overlay -->
+  <!-- 3-SD Bollinger Band Criteria & Settings Modal Overlay -->
   <div class="modal-overlay hidden" id="criteriaModal">
     <div class="modal modal--criteria">
       <div class="modal__header">
-        <span class="modal__title">A+ Swing Trade Criteria &amp; Strategy</span>
+        <span class="modal__title">3-SD Bollinger Band Criteria &amp; Settings</span>
         <button class="modal__close" onclick="closeCriteriaModal()">&times;</button>
       </div>
       <div class="modal__content criteria-modal-content">
-        
+
         <div class="criteria-sec">
-          <div class="criteria-sec__title">[1] Universe &amp; Liquidity Filter (Base Scan)</div>
+          <div class="criteria-sec__title">[1] Core 3-SD Band &amp; Trigger Logic (Daily Chart)</div>
           <ul class="criteria-sec__list">
-            <li><strong>Market Capitalization:</strong> ≥ $10 Billion (Mega / Large-Cap only)</li>
-            <li><strong>Average Daily Volume:</strong> ≥ 2,000,000 shares (20-day SMA)</li>
-            <li><strong>Share Price:</strong> ≥ $20.00</li>
-            <li><strong>Option Chain Liquidity:</strong> Tight bid-ask spread (≤ $0.05 to $0.10 near ATM), Open Interest ≥ 500 across target strikes</li>
+            <li><strong>Basis &amp; Bands:</strong> <code>basis = SMA(close, length)</code>, <code>dev = SD(close, length)</code>, <code>Upper = basis + mult × dev</code>, <code>Lower = basis − mult × dev</code></li>
+            <li><strong>Lower 3-SD Touch / Pierce (Reversion Watch):</strong> Triggers when <code>low ≤ lower_band</code> or <code>close &lt; lower_band</code></li>
+            <li><strong>Upper 3-SD Touch / Pierce (Extension Watch):</strong> Triggers when <code>high ≥ upper_band</code> or <code>close &gt; upper_band</code></li>
+            <li><strong>Liquidity Guards:</strong> Requires <code>close ≥ min_price</code> and <code>SMA(volume, length) ≥ min_avg_volume</code></li>
           </ul>
         </div>
 
         <div class="criteria-sec">
-          <div class="criteria-sec__title">[2] Multi-Timeframe Trend &amp; Momentum (Daily Chart)</div>
-          <ul class="criteria-sec__list">
-            <li><strong>Primary Trend:</strong> Daily Close &gt; 50-day SMA (Longs) / Daily Close &lt; 50-day SMA (Shorts), plus extreme reversals at 3SD BB or 52-Week High/Low</li>
-            <li><strong>Short-Term Momentum &amp; 52-Week Levels:</strong>
-              <div class="criteria-subbox">
-                • <em>8 EMA Trend Pullback:</em> Price touches or closes near 8 EMA while 8 EMA is sloped in trend direction.<br>
-                • <em>Key Level Breakout:</em> Daily close breaks out from consolidation with 8 EMA &gt; 21 EMA.<br>
-                • <em>3SD Bollinger Band Reversal:</em> Daily price touching 3-Standard-Deviation Bollinger Band with confirmed RSI divergence.<br>
-                • <em>52-Week High / Low Setup:</em> Stock is <strong>Hits (0%)</strong>, <strong>At (≤ 3%)</strong>, or <strong>Near (≤ 5%)</strong> its 52-Week High or 52-Week Low (trend &amp; candle-aware: bounces/breakouts = Bullish, rejections/breakdowns = Bearish).
-              </div>
-            </li>
-            <li><strong>Trend Strength:</strong> ADX(14) ≥ 20 and rising (confirms non-choppy regime)</li>
-            <li><strong>Overextension / Reversal:</strong> Daily RSI(14) between 45–60 on trend pullbacks; OR touching 3SD band / 52-Week High or Low with divergence or reversal candle</li>
-          </ul>
-        </div>
+          <div class="criteria-sec__title">[2] Configurable Scanner Parameters</div>
+          <div class="bb-config-grid">
+            <label class="bb-config-field">
+              <span>BB Length</span>
+              <input type="number" id="bbLength" min="2" max="250" step="1" value="20">
+            </label>
+            <label class="bb-config-field">
+              <span>SD Multiplier</span>
+              <input type="number" id="bbMult" min="0.5" max="6.0" step="0.1" value="3.0">
+            </label>
+            <label class="bb-config-field">
+              <span>Scan Mode</span>
+              <select id="bbScanMode">
+                <option value="both">Both Bands</option>
+                <option value="lower">Lower 3-SD Only</option>
+                <option value="upper">Upper 3-SD Only</option>
+              </select>
+            </label>
+            <label class="bb-config-field">
+              <span>Min Price ($)</span>
+              <input type="number" id="bbMinPrice" min="0" step="0.5" value="5.0">
+            </label>
+            <label class="bb-config-field">
+              <span>Min Avg Volume</span>
+              <input type="number" id="bbMinAvgVol" min="0" step="50000" value="500000">
+            </label>
+            <label class="bb-config-field">
+              <span>Vol Spike Mult</span>
+              <input type="number" id="bbVolMult" min="0.5" max="20" step="0.1" value="1.5">
+            </label>
+            <label class="bb-config-field">
+              <span>RSI Length</span>
+              <input type="number" id="bbRsiLength" min="2" max="100" step="1" value="14">
+            </label>
+          </div>
 
-        <div class="criteria-sec">
-          <div class="criteria-sec__title">[3] Volume &amp; Catalyst Confluence</div>
-          <ul class="criteria-sec__list">
-            <li><strong>Relative Volume (RVOL):</strong> ≥ 1.2x to 1.5x on setup day / breakout candle</li>
-            <li><strong>52-Week High / Low Confluence:</strong> Score boost &amp; badge when price is Hits (+3), At ≤ 3% (+2), or Near ≤ 5% (+1) of 52-Week High or 52-Week Low</li>
-            <li><strong>Earnings / Binary Event:</strong> Safe: NO earnings or major corporate catalysts within next 14 calendar days (avoids IV crush &amp; gap risk)</li>
-          </ul>
-        </div>
+          <div class="bb-config-toggles">
+            <label class="bb-config-toggle">
+              <input type="checkbox" id="bbRequireCloseInside">
+              <span>Require close back inside band after touch/pierce</span>
+            </label>
+            <label class="bb-config-toggle">
+              <input type="checkbox" id="bbUseVolSpike">
+              <span>Enable Volume Spike Filter (<code>volume ≥ avg_vol × vol_multiplier</code>)</span>
+            </label>
+            <label class="bb-config-toggle">
+              <input type="checkbox" id="bbUseRsiFilter">
+              <span>Enable RSI Filter (<code>RSI ≤ 30</code> lower / <code>RSI ≥ 70</code> upper)</span>
+            </label>
+          </div>
 
-        <div class="criteria-sec">
-          <div class="criteria-sec__title">[4] Execution &amp; Sizing Plan</div>
-          <ul class="criteria-sec__list">
-            <li><strong>Expiration (DTE):</strong> 30 to 60 DTE (prevents rapid front-month theta decay)</li>
-            <li><strong>Target Delta:</strong> 0.45 to 0.60 (Directional ATM / Slight ITM)</li>
-            <li><strong>Risk-to-Reward Ratio:</strong> Minimum 2:1 required (Target 1: 2.0R Trim 50%, Target 2: 3.2R Runner)</li>
-            <li><strong>Institutional Pre-Trade Log:</strong> Tap <em>"Copy Pre-Trade Log (Template)"</em> on any card for an instant copy-paste trading journal entry.</li>
-          </ul>
+          <div class="modal__msg hidden" id="bbConfigMsg"></div>
+
+          <div class="bb-config-actions">
+            <button class="top50-action-btn top50-action-btn--primary" onclick="saveWatchlistBBConfig(true)">Save &amp; Scan Now</button>
+            <button class="top50-action-btn top50-action-btn--secondary" onclick="saveWatchlistBBConfig(false)">Save Settings</button>
+            <button class="top50-action-btn top50-action-btn--secondary" onclick="resetWatchlistBBConfig()">Reset Defaults</button>
+          </div>
         </div>
 
       </div>
@@ -871,6 +896,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=8.4"></script>
+  <script src="/app.js?v=9.0"></script>
 </body>
 </html>
