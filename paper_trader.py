@@ -140,8 +140,8 @@ class PaperTrader:
         self.trailing_stop_callback_pct = _cfg("PAPER_TRAILING_STOP_CALLBACK_PCT", "3.0", float)
         self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "5.0", float)
         self.max_hold_minutes = _cfg("PAPER_MAX_HOLD_MINUTES", "0", int)
-        self.earliest_trade_mins = _cfg("EARLIEST_TRADE_TIME_MINS", "585", int)
-        self.latest_trade_mins = _cfg("LATEST_TRADE_TIME_MINS", "690", int)
+        self.earliest_trade_mins = _cfg("EARLIEST_TRADE_TIME_MINS", "595", int)
+        self.latest_trade_mins = _cfg("LATEST_TRADE_TIME_MINS", "750", int)
         self.close_before_eod = _cfg("PAPER_CLOSE_BEFORE_MARKET_CLOSE", "true", bool)
         self.cash_settlement_t1 = _cfg("PAPER_CASH_SETTLEMENT_T1", "false", bool)
         self.allow_delayed_options = _cfg("ALLOW_DELAYED_OPTIONS_TRADING", "false", bool)
@@ -661,7 +661,7 @@ class PaperTrader:
                 logger.error("[PaperTrader] Cannot place order — not logged in")
                 return None
 
-        # Guard: Trading window check (allow trade entries only from 9:45 AM to 11:30 AM ET)
+        # Guard: Trading window check (allow trade entries only from 9:55 AM to 12:30 PM ET)
         if not force and (self.earliest_trade_mins > 0 or self.latest_trade_mins > 0):
             ny_tz = get_ny_timezone()
             now = datetime.now(ny_tz)
@@ -1350,7 +1350,15 @@ class PaperTrader:
                                         positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
                                         continue
 
-                                    # 2. Structural Stop (Early Invalidation: 5m candle closes back below PMH)
+                                    # 2. Structural Stop (Early Invalidation: 5m candle closes below VWAP or PMH)
+                                    if c_vwap and (c_close < c_vwap):
+                                        logger.info(
+                                            f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
+                                            f"5m Candle Closed Below VWAP (Close=${c_close:.2f} < VWAP=${c_vwap:.2f})"
+                                        )
+                                        positions_to_close.append((trade, "structural_stop_vwap", current_price, current_qty))
+                                        continue
+
                                     if pmh and (c_close < pmh):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (PMH Invalidation) on {trade['ticker']} | "
@@ -1378,7 +1386,15 @@ class PaperTrader:
                                         positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
                                         continue
 
-                                    # 2. Structural Stop (Early Invalidation: 5m candle closes back above PML)
+                                    # 2. Structural Stop (Early Invalidation: 5m candle closes above VWAP or PML)
+                                    if c_vwap and (c_close > c_vwap):
+                                        logger.info(
+                                            f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
+                                            f"5m Candle Closed Above VWAP (Close=${c_close:.2f} > VWAP=${c_vwap:.2f})"
+                                        )
+                                        positions_to_close.append((trade, "structural_stop_vwap", current_price, current_qty))
+                                        continue
+
                                     if pml and (c_close > pml):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (PML Invalidation) on {trade['ticker']} | "

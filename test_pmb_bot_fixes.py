@@ -6,122 +6,170 @@ import pandas as pd
 import indicator_bot
 
 
-def _build_5m_df(last_rth_time="09:45", direction="long", outlier_open_vol=False,
-                 tiny_pm_range=False, first_cross_ext=False, overext_second_bar=False):
-    """Build deterministic 5m OHLCV DataFrame (America/New_York) for PMB unit tests."""
+def _build_a4_df(
+    last_rth_time="10:15",
+    direction="long",
+    zero_vol_halfday=False,
+    outlier_open_vol=False,
+    touch_ema8=True,
+    deep_below_vwap=False,
+    weak_close_pos=False,
+    break_trend_stack=False,
+):
+    """Build deterministic 5m OHLCV DataFrame (America/New_York) for A4 PMH/PML Trend Pullback tests."""
     tz = "America/New_York"
     rows = []
 
-    # Prior day 15 RTH bars (14:45 - 15:55) with normal volume=100_000 and normal range=$2.00
+    # Prior day RTH bars (14:45 - 15:55): normal vol=100k, optional zero-vol half-day bars
     prev_times = pd.date_range("2026-12-01 14:45", "2026-12-01 15:55", freq="5min", tz=tz)
     for idx, ts in enumerate(prev_times):
-        vol = 2_000_000 if (outlier_open_vol and idx == 0) else 100_000
-        rows.append((ts, 100.0, 102.0, 99.5, 101.0, vol))
+        vol = 0 if (zero_vol_halfday and idx >= 8) else 100_000
+        base = 103.0 if direction == "long" else 102.0
+        rows.append((ts, base, base + 0.6, base - 0.6, base + 0.1, vol))
 
-    # Premarket bars on target day (08:00 - 09:25): PMH=105.0, PML=100.0
+    # Premarket bars on target day: PMH=105.0, PML=100.0
     pm_times = pd.date_range("2026-12-02 08:00", "2026-12-02 09:25", freq="5min", tz=tz)
-    for idx, ts in enumerate(pm_times):
-        if tiny_pm_range:
-            # Tiny 0.05 bars except one bar hitting PMH/PML so pm_range_pct >= 0.25%
-            if idx == 0:
-                rows.append((ts, 100.0, 105.0, 100.0, 102.5, 5_000))
-            else:
-                rows.append((ts, 102.50, 102.55, 102.45, 102.50, 2_000))
-        else:
-            rows.append((ts, 102.0, 105.0, 100.0, 103.0, 5_000))
+    for ts in pm_times:
+        rows.append((ts, 102.0, 105.0, 100.0, 102.5, 5_000))
 
     # Target day RTH bars up to last_rth_time
     rth_times = pd.date_range("2026-12-02 09:30", f"2026-12-02 {last_rth_time}", freq="5min", tz=tz)
     for idx, ts in enumerate(rth_times):
         is_last = (idx == len(rth_times) - 1)
         if not is_last:
-            # Early RTH bars stay inside PM range with huge open spike if outlier_open_vol
-            vol = 2_500_000 if (outlier_open_vol and idx <= 1) else 100_000
-            if direction == "long":
-                rows.append((ts, 102.5, 104.0, 101.0, 103.0, vol))
+            if outlier_open_vol and idx <= 1:
+                vol = 2_500_000
+            elif idx == 0:
+                vol = 1_500_000  # High opening print anchors VWAP near open
             else:
-                rows.append((ts, 102.5, 104.0, 101.0, 102.0, vol))
+                vol = 100_000
+            if direction == "long":
+                if break_trend_stack:
+                    # Keep later bars dropping so 8 EMA < 21 EMA
+                    px = 112.0 - idx * 0.5
+                else:
+                    # Steady uptrend establishing 8 EMA > 21 EMA > VWAP above PMH=105
+                    px = 105.5 + idx * 0.45
+                rows.append((ts, px - 0.2, px + 0.3, px - 0.3, px, vol))
+            else:
+                px = 99.5 - idx * 0.45
+                rows.append((ts, px + 0.2, px + 0.3, px - 0.3, px, vol))
         else:
-            # Breakout candle
-            vol = 180_000  # 1.8x median (100k), whereas outlier mean would be >>180k
+            # Pullback bounce/rejection bar at last_rth_time
+            vol = 120_000  # 1.2x non-zero median (100k); passes RVOL >= 1.0
+            prev_c = rows[-1][4]
+            prev_h = rows[-1][2]
+            prev_l = rows[-1][3]
             if direction == "long":
-                if first_cross_ext:
-                    # Starts just below PMH+0.5*ATR and closes > PMH+1.8*ATR (strong ignition)
-                    rows.append((ts, 104.5, 111.5, 104.3, 111.0, vol))
-                elif overext_second_bar:
-                    # Opens way above PMH+0.5*ATR and closes > PMH+1.8*ATR (chasing)
-                    rows.append((ts, 108.0, 112.0, 107.8, 111.5, vol))
+                if deep_below_vwap:
+                    low_px = 103.5  # Way below VWAP
+                    open_px = 104.2
+                    high_px = prev_h + 0.7
+                    close_px = prev_h + 0.6
+                elif not touch_ema8:
+                    low_px = prev_c + 0.05  # Stays strictly above 8 EMA (no pullback)
+                    open_px = prev_c + 0.1
+                    high_px = prev_h + 0.8
+                    close_px = prev_h + 0.7
+                elif weak_close_pos:
+                    low_px = prev_c - 0.95  # Touches 8 EMA
+                    open_px = prev_c - 0.4
+                    high_px = prev_h + 2.5  # Big upper wick -> close_pos < 0.70
+                    close_px = prev_h + 0.2
                 else:
-                    rows.append((ts, 103.8, 107.0, 103.5, 106.8, vol))
+                    low_px = prev_c - 0.95  # Dips to touch 8 EMA while staying near/above VWAP
+                    open_px = prev_c - 0.5
+                    high_px = prev_h + 0.6
+                    close_px = prev_h + 0.5  # Strong green close > prev_high, close_pos > 70%
+                rows.append((ts, open_px, high_px, low_px, close_px, vol))
             else:
-                if first_cross_ext:
-                    rows.append((ts, 100.5, 100.7, 94.0, 94.5, vol))
-                else:
-                    rows.append((ts, 101.2, 101.5, 98.0, 98.2, vol))
+                high_px = prev_c + 0.95  # Rallies to touch 8 EMA while staying near/below VWAP
+                open_px = prev_c + 0.5
+                low_px = prev_l - 0.6
+                close_px = prev_l - 0.5  # Strong red close < prev_low, close_pos > 70%
+                rows.append((ts, open_px, high_px, low_px, close_px, vol))
 
     df = pd.DataFrame(rows, columns=["ts", "Open", "High", "Low", "Close", "Volume"]).set_index("ts")
     return df
 
 
-class TestPMBBotFixes(unittest.TestCase):
+class TestA4TrendPullbackBot(unittest.TestCase):
     def setUp(self):
         self._orig_earliest = os.environ.pop("EARLIEST_TRADE_TIME_MINS", None)
+        self._orig_latest = os.environ.pop("LATEST_TRADE_TIME_MINS", None)
 
     def tearDown(self):
         if self._orig_earliest is not None:
             os.environ["EARLIEST_TRADE_TIME_MINS"] = self._orig_earliest
         else:
             os.environ.pop("EARLIEST_TRADE_TIME_MINS", None)
+        if self._orig_latest is not None:
+            os.environ["LATEST_TRADE_TIME_MINS"] = self._orig_latest
+        else:
+            os.environ.pop("LATEST_TRADE_TIME_MINS", None)
 
-    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_OPT", "strike": 106, "type": "CALL", "exp": "Dec 11", "dte": 9, "mid": 1.5})
-    @patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": True, "qqq_above_vwap": True, "long_aligned": True, "short_aligned": True, "summary": "SPY/QQQ Aligned"})
-    def test_0940_locked_out_and_0945_allowed(self, _mock_mkt, _mock_opt):
-        df_0940 = _build_5m_df(last_rth_time="09:40", direction="long")
-        self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", df_0940))
+    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_CALL", "strike": 110, "type": "CALL", "exp": "Dec 11", "dte": 9, "mid": 1.8})
+    @patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": True, "qqq_above_vwap": True, "long_aligned": True, "short_aligned": False, "summary": "SPY/QQQ Above VWAP"})
+    def test_0950_locked_out_and_0955_long_pullback_allowed(self, _mock_mkt, _mock_opt):
+        df_0950 = _build_a4_df(last_rth_time="09:50", direction="long")
+        self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", df_0950))
 
-        df_0945 = _build_5m_df(last_rth_time="09:45", direction="long")
-        res = indicator_bot.evaluate_ticker_process("TEST", df_0945)
+        df_0955 = _build_a4_df(last_rth_time="09:55", direction="long")
+        res = indicator_bot.evaluate_ticker_process("TEST", df_0955)
         self.assertIsNotNone(res)
         self.assertEqual(res["action"], "BUY")
-        self.assertLess(res["stop_loss"], 105.0)
+        self.assertEqual(res["grade"], "A+")
+        self.assertEqual(res["strategy"], "PMH_PML_TREND_PULLBACK")
+        self.assertGreater(res["ema8"], res["ema21"])
+        self.assertGreater(res["ema21"], res["vwap"])
 
-    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_OPT", "strike": 106, "type": "CALL", "exp": "Dec 11", "dte": 9, "mid": 1.5})
-    @patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": True, "qqq_above_vwap": True, "long_aligned": True, "short_aligned": True, "summary": "SPY/QQQ Aligned"})
-    def test_rth_atr_and_median_volume_and_first_cross(self, _mock_mkt, _mock_opt):
-        # Tiny premarket bars + outlier volume spikes at open/close should NOT block a valid 09:45 breakout
-        df = _build_5m_df(
-            last_rth_time="09:45",
+    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_CALL", "strike": 110, "type": "CALL", "exp": "Dec 11", "dte": 9, "mid": 1.8})
+    @patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": True, "qqq_above_vwap": True, "long_aligned": True, "short_aligned": False, "summary": "SPY/QQQ Above VWAP"})
+    def test_nonzero_median_volume_and_tight_pullback_stop(self, _mock_mkt, _mock_opt):
+        df = _build_a4_df(
+            last_rth_time="10:15",
             direction="long",
+            zero_vol_halfday=True,
             outlier_open_vol=True,
-            tiny_pm_range=True,
-            first_cross_ext=True,
         )
         res = indicator_bot.evaluate_ticker_process("TEST", df)
         self.assertIsNotNone(res)
-        self.assertGreaterEqual(res["rvol"], 1.5)
-        # First-cross candle at 111.00 gets capped at 1.5*ATR max stop distance instead of exceeding risk cap
-        self.assertGreater(res["stop_loss"], 105.0)
+        # Non-zero median stays 100k despite 0-vol bars & 2.5M spike, so 120k => RVOL=1.2x
+        self.assertAlmostEqual(res["rvol"], 1.2, places=1)
+        self.assertEqual(res["grade"], "A+")
         self.assertLess(res["stop_loss"], res["price"])
+        self.assertGreater(res["target_2"], res["price"])
 
-        # True chasing bar (opens far above PMH) must still be rejected
-        df_chase = _build_5m_df(
-            last_rth_time="09:45",
-            direction="long",
-            outlier_open_vol=True,
-            tiny_pm_range=True,
-            overext_second_bar=True,
-        )
-        self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", df_chase))
-
-    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_OPT", "strike": 98, "type": "PUT", "exp": "Dec 11", "dte": 9, "mid": 1.5})
-    @patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": False, "qqq_above_vwap": False, "long_aligned": False, "short_aligned": True, "summary": "SPY/QQQ Bearish"})
-    def test_short_stop_anchored_above_pml(self, _mock_mkt, _mock_opt):
-        df = _build_5m_df(last_rth_time="09:45", direction="short", first_cross_ext=False)
+    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_PUT", "strike": 95, "type": "PUT", "exp": "Dec 11", "dte": 9, "mid": 1.8})
+    @patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": False, "qqq_above_vwap": False, "long_aligned": False, "short_aligned": True, "summary": "SPY/QQQ Below VWAP"})
+    def test_short_pullback_rejection(self, _mock_mkt, _mock_opt):
+        df = _build_a4_df(last_rth_time="10:15", direction="short")
         res = indicator_bot.evaluate_ticker_process("TEST", df)
         self.assertIsNotNone(res)
         self.assertEqual(res["action"], "SELL")
-        # Hard stop must be anchored above PML (100.0) when within 1.5*ATR cap
-        self.assertGreater(res["stop_loss"], 100.0)
+        self.assertEqual(res["grade"], "A+")
+        self.assertLess(res["ema8"], res["ema21"])
+        self.assertLess(res["ema21"], res["vwap"])
+        self.assertGreater(res["stop_loss"], res["price"])
+        self.assertLess(res["target_2"], res["price"])
+
+    @patch("reversal_scanner.find_best_option", return_value={"symbol": "TEST_CALL", "strike": 110, "type": "CALL", "exp": "Dec 11", "dte": 9, "mid": 1.8})
+    def test_rejects_partial_index_or_failed_pullback_conditions(self, _mock_opt):
+        df_ok = _build_a4_df(last_rth_time="10:15", direction="long")
+
+        # Only 1 index above VWAP -> must reject
+        with patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": True, "qqq_above_vwap": False, "long_aligned": True, "short_aligned": True, "summary": "Mixed"}):
+            self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", df_ok))
+
+        with patch("indicator_bot.get_market_index_alignment", return_value={"spy_above_vwap": True, "qqq_above_vwap": True, "long_aligned": True, "short_aligned": False, "summary": "Aligned"}):
+            # Did not touch 8 EMA
+            self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", _build_a4_df(last_rth_time="10:15", touch_ema8=False)))
+            # Dipped far below VWAP
+            self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", _build_a4_df(last_rth_time="10:15", deep_below_vwap=True)))
+            # Weak close position (< 70%)
+            self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", _build_a4_df(last_rth_time="10:15", weak_close_pos=True)))
+            # Broken EMA trend stack (8 EMA <= 21 EMA)
+            self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", _build_a4_df(last_rth_time="10:15", break_trend_stack=True)))
 
 
 if __name__ == "__main__":
