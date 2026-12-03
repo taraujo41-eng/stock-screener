@@ -576,30 +576,30 @@ def evaluate_ticker_process(ticker, df):
        - Asset Class: Large-Cap / High Liquidity Equities & Directional Options (Market Cap >= $10B)
        - Execution Timeframe: 5-Minute Chart
        - Session Reference Window: 04:00 - 09:30 ET (Premarket High / Low)
-       - Active Trading Window: 09:40 - 11:30 ET (Locks out initial 10-minute whipsaw)
+       - Active Trading Window: 09:45 - 11:30 ET (Locks out initial 10-minute whipsaw)
        - Edge: Opening expansion momentum outside established premarket balance area.
     
     2. Key Levels & Parameters:
        - PMH: Highest price printed between 04:00 and 09:30 ET.
        - PML: Lowest price printed between 04:00 and 09:30 ET.
        - Intraday Anchors: VWAP (from 09:30 AM open) and 8 EMA.
-       - Relative Volume (RVOL): Breakout candle volume >= 1.5x 20-period Volume SMA.
+       - Relative Volume (RVOL): Breakout candle volume >= 1.5x 20-period RTH Median Volume.
        - Market Filter: SPY or QQQ trend alignment (Must hold above VWAP for Longs, below for Shorts).
     
     3. Entry Rules:
        - Long Setup:
-         1. Time: 09:40 - 11:30 ET.
+         1. Time: 09:45 - 11:30 ET.
          2. Trigger: 5m candle closes strictly above PMH (Close > PMH).
          3. Confirmations:
-            - Breakout volume >= 1.5x 20-period Volume SMA.
+            - Breakout volume >= 1.5x 20-period RTH Median Volume.
             - Price trading above VWAP and above 8 EMA.
             - Broad market (SPY/QQQ) trading above session VWAP.
          4. Execution: Enter at close of confirming 5m candle.
        - Short Setup:
-         1. Time: 09:40 - 11:30 ET.
+         1. Time: 09:45 - 11:30 ET.
          2. Trigger: 5m candle closes strictly below PML (Close < PML).
          3. Confirmations:
-            - Breakout volume >= 1.5x 20-period Volume SMA.
+            - Breakout volume >= 1.5x 20-period RTH Median Volume.
             - Price trading below VWAP and below 8 EMA.
             - Broad market (SPY/QQQ) trading below session VWAP.
          4. Execution: Enter at close of confirming 5m candle.
@@ -607,8 +607,8 @@ def evaluate_ticker_process(ticker, df):
     4. Risk Management & Exits:
        - Structural Stop (Early Invalidation): Close < PMH (Long) / Close > PML (Short).
        - Hard Emergency Stop (Max Loss Protection):
-         * Long: low of breakout candle OR Entry - (1.0 * ATR(14)), whichever is tighter (higher).
-         * Short: high of breakout candle OR Entry + (1.0 * ATR(14)), whichever is tighter (lower).
+         * Long: below PMH (PMH - 0.25*ATR) or candle low - 0.1*ATR, capped at Entry - 1.5*ATR.
+         * Short: above PML (PML + 0.25*ATR) or candle high + 0.1*ATR, capped at Entry + 1.5*ATR.
        - Profit Target (2:1 Asymmetry / 2R):
          * Long: Entry + (2.0 * R)
          * Short: Entry - (2.0 * R)
@@ -637,7 +637,7 @@ def evaluate_ticker_process(ticker, df):
         if pm_range_pct < 0.25:
             return None
 
-        # 1. Active Trading Window: 09:40 - 11:30 ET (10m whipsaw lockout)
+        # 1. Active Trading Window: 09:45 - 11:30 ET (true 10m whipsaw lockout for bar-close timestamps)
         last_dt = rth_bars.index[-1]
         ny_tz = get_ny_timezone()
         if hasattr(last_dt, "tzinfo") and last_dt.tzinfo is not None:
@@ -645,7 +645,7 @@ def evaluate_ticker_process(ticker, df):
         else:
             dt_ny = last_dt
         mins_from_midnight = dt_ny.hour * 60 + dt_ny.minute
-        earliest_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "580"))  # 09:40 AM ET
+        earliest_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "585"))  # 09:45 AM ET
         latest_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "690"))      # 11:30 AM ET
         if mins_from_midnight < earliest_mins or mins_from_midnight > latest_mins:
             return None
@@ -661,19 +661,20 @@ def evaluate_ticker_process(ticker, df):
         ema8_series = rth_bars["Close"].ewm(span=8, adjust=False).mean()
         current_ema8 = float(ema8_series.iloc[-1])
 
-        # 3. 20-Period Volume SMA on 5-Minute Candles
+        # 3. 20-Period Median Volume on 5-Minute RTH Candles (avoids open/close spike distortion)
         rth_all = df.between_time("09:30", "16:00")
-        vol_sma20_series = rth_all["Volume"].rolling(20, min_periods=5).mean()
+        vol_sma20_series = rth_all["Volume"].rolling(20, min_periods=5).median()
         vol_sma20 = float(vol_sma20_series.iloc[-1]) if len(vol_sma20_series) > 0 else 1.0
 
-        # 4. ATR(14) for Hard Emergency Stop
-        hl = df["High"] - df["Low"]
-        hc = (df["High"] - df["Close"].shift(1)).abs()
-        lc = (df["Low"] - df["Close"].shift(1)).abs()
+        # 4. RTH-Only ATR(14) for Anti-Chasing & Hard Emergency Stop
+        atr_src = rth_all if len(rth_all) >= 5 else df
+        hl = atr_src["High"] - atr_src["Low"]
+        hc = (atr_src["High"] - atr_src["Close"].shift(1)).abs()
+        lc = (atr_src["Low"] - atr_src["Close"].shift(1)).abs()
         tr = hl.combine(hc, max).combine(lc, max)
         atr_series = tr.rolling(14, min_periods=5).mean()
-        current_atr = float(atr_series.iloc[-1]) if len(atr_series) > 0 else (rth_bars["High"].iloc[-1] - rth_bars["Low"].iloc[-1])
-        if current_atr <= 0:
+        current_atr = float(atr_series.iloc[-1]) if len(atr_series) > 0 and np.isfinite(atr_series.iloc[-1]) else (rth_bars["High"].iloc[-1] - rth_bars["Low"].iloc[-1])
+        if current_atr <= 0 or not np.isfinite(current_atr):
             current_atr = max(0.20, float(rth_bars["Close"].iloc[-1]) * 0.005)
 
         last_bar = rth_bars.iloc[-1]
@@ -701,20 +702,21 @@ def evaluate_ticker_process(ticker, df):
         # Minimum risk cushion: at least 0.8% of stock price or $0.25 (prevents micro-stops like 3 cents on UBER)
         min_risk_cushion = max(0.25, close_price * 0.008)
 
-        # Long Setup Evaluation (Monday Rules)
+        # Long Setup Evaluation (Monday Rules + Surgical ATR/Stop Fixes)
         if (close_price > pm_high) and (rvol >= 1.5) and (close_price > current_vwap) and (close_price > current_ema8):
             if not long_market_ok:
                 logger.info(f"[{ticker}] ⚠️ Skipping Bullish PMB: Market sentiment/trend is not aligned for CALLS ({market_align.get('summary')})")
                 return None
-            # Anti-Chasing Filter: Do not enter if candle is over-extended from PMH (> 1.2 ATR)
-            if (close_price - pm_high) > (1.2 * current_atr):
-                logger.info(f"[{ticker}] ⚠️ Skipping Bullish PMB: Candle over-extended from PMH (${close_price:.2f} - ${pm_high:.2f} > 1.2*ATR(${1.2*current_atr:.2f})) — waiting for pullback")
+            # Anti-Chasing Filter: 1.8x RTH ATR cap, exempting true first-cross ignition candles starting near/below PMH
+            is_first_cross_long = open_price <= (pm_high + 0.5 * current_atr)
+            if (close_price - pm_high) > (1.8 * current_atr) and not is_first_cross_long:
+                logger.info(f"[{ticker}] ⚠️ Skipping Bullish PMB: Candle over-extended from PMH (${close_price:.2f} - ${pm_high:.2f} > 1.8*ATR(${1.8*current_atr:.2f})) — waiting for pullback")
                 return None
             is_long = True
-            # Tighter realistic stop: low of breakout candle or 1.0 ATR drop
-            candle_stop = low_price - (0.1 * current_atr)
-            atr_stop = close_price - (1.0 * current_atr)
-            hard_stop_px = max(candle_stop, atr_stop)
+            # Structural emergency stop below PMH/candle low, capped at 1.5 ATR
+            struct_candle_stop = min(pm_high - (0.25 * current_atr), low_price - (0.1 * current_atr))
+            atr_stop = close_price - (1.5 * current_atr)
+            hard_stop_px = max(struct_candle_stop, atr_stop)
             # Ensure risk is at least min_risk_cushion so normal market noise doesn't trigger stop
             if (close_price - hard_stop_px) < min_risk_cushion:
                 hard_stop_px = close_price - min_risk_cushion
@@ -722,20 +724,21 @@ def evaluate_ticker_process(ticker, df):
             target_1_px = close_price + (2.0 * r_risk)   # 2.0R target
             target_2r_px = close_price + (2.0 * r_risk)  # 2.0R target
 
-        # Short Setup Evaluation (Monday Rules)
+        # Short Setup Evaluation (Monday Rules + Surgical ATR/Stop Fixes)
         elif (close_price < pm_low) and (rvol >= 1.5) and (close_price < current_vwap) and (close_price < current_ema8):
             if not short_market_ok:
                 logger.info(f"[{ticker}] ⚠️ Skipping Bearish PMB: Market sentiment/trend is not aligned for PUTS ({market_align.get('summary')})")
                 return None
-            # Anti-Chasing Filter: Do not enter if candle is over-extended from PML (> 1.2 ATR)
-            if (pm_low - close_price) > (1.2 * current_atr):
-                logger.info(f"[{ticker}] ⚠️ Skipping Bearish PMB: Candle over-extended from PML (${pm_low:.2f} - ${close_price:.2f} > 1.2*ATR(${1.2*current_atr:.2f})) — waiting for pullback")
+            # Anti-Chasing Filter: 1.8x RTH ATR cap, exempting true first-cross ignition candles starting near/above PML
+            is_first_cross_short = open_price >= (pm_low - 0.5 * current_atr)
+            if (pm_low - close_price) > (1.8 * current_atr) and not is_first_cross_short:
+                logger.info(f"[{ticker}] ⚠️ Skipping Bearish PMB: Candle over-extended from PML (${pm_low:.2f} - ${close_price:.2f} > 1.8*ATR(${1.8*current_atr:.2f})) — waiting for pullback")
                 return None
             is_short = True
-            # Tighter realistic stop: high of breakout candle or 1.0 ATR rise
-            candle_stop = high_price + (0.1 * current_atr)
-            atr_stop = close_price + (1.0 * current_atr)
-            hard_stop_px = min(candle_stop, atr_stop)
+            # Structural emergency stop above PML/candle high, capped at 1.5 ATR
+            struct_candle_stop = max(pm_low + (0.25 * current_atr), high_price + (0.1 * current_atr))
+            atr_stop = close_price + (1.5 * current_atr)
+            hard_stop_px = min(struct_candle_stop, atr_stop)
             if (hard_stop_px - close_price) < min_risk_cushion:
                 hard_stop_px = close_price + min_risk_cushion
             r_risk = hard_stop_px - close_price
@@ -949,11 +952,11 @@ def bot_loop():
                 time.sleep(300)
                 continue
 
-            # Trading window check: 9:40 AM to 11:30 AM ET (10m whipsaw filter, scans & trade entries only within window)
+            # Trading window check: 9:45 AM to 11:30 AM ET (10m whipsaw filter, scans & trade entries only within window)
             ny_tz = get_ny_timezone()
             now = datetime.now(ny_tz)
             current_mins = now.hour * 60 + now.minute
-            earliest_trade_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "580"))  # 9:40 AM ET
+            earliest_trade_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "585"))  # 9:45 AM ET
             if current_mins < earliest_trade_mins:
                 open_hr = earliest_trade_mins // 60
                 open_mn = earliest_trade_mins % 60
@@ -992,7 +995,7 @@ def bot_loop():
                 disp_hr = close_hr if close_hr <= 12 else close_hr - 12
                 if disp_hr == 0:
                     disp_hr = 12
-                logger.info(f"Trading window closed for new entries (PMB trades permitted 9:40 AM - {disp_hr}:{close_mn:02d} {suffix} ET). Monitoring open positions only. Sleeping 60s...")
+                logger.info(f"Trading window closed for new entries (PMB trades permitted 9:45 AM - {disp_hr}:{close_mn:02d} {suffix} ET). Monitoring open positions only. Sleeping 60s...")
                 time.sleep(60)
                 continue
 
