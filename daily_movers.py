@@ -338,6 +338,25 @@ def build_full_history(lookback_days=45, on_progress=None):
 
     return cache_data
 
+def _is_daily_movers_cache_stale(cache):
+    """Return True if cached daily movers history includes non-Bot tickers or exceeds Bot list size."""
+    if not isinstance(cache, dict) or not cache.get("dates"):
+        return True
+    bot_set = set(load_watchlist())
+    if not bot_set:
+        return False
+    latest_date = cache["dates"][-1]
+    latest_day = (cache.get("history") or {}).get(latest_date) or {}
+    total_scanned = (latest_day.get("stats") or {}).get("total_scanned") or 0
+    if total_scanned > len(bot_set):
+        return True
+    for item in latest_day.get("all_movers") or []:
+        sym = str((item or {}).get("ticker") or "").strip().upper()
+        if sym and sym not in bot_set:
+            return True
+    return False
+
+
 def get_daily_movers_data(target_date=None, force_refresh=False):
     """
     Retrieve top 10 gainers and losers for target_date.
@@ -345,8 +364,8 @@ def get_daily_movers_data(target_date=None, force_refresh=False):
     """
     cache = load_movers_cache()
 
-    # If cache is empty or has no dates, build it
-    if not cache.get("dates") or force_refresh:
+    # If cache is empty, stale (non-Bot tickers), or forced, rebuild it
+    if not cache.get("dates") or force_refresh or _is_daily_movers_cache_stale(cache):
         cache = build_full_history(lookback_days=45)
 
     dates = cache.get("dates", [])

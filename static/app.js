@@ -1340,7 +1340,7 @@ function displayResults(data) {
         <div class="empty-state">
           <div class="empty-state__icon">📋</div>
           <div class="empty-state__title">Ready to scan</div>
-          <div class="empty-state__text">Click the purple <b>Scan Watchlist</b> or <b>RSI Divergence</b> button above to scan your watchlist tickers.</div>
+          <div class="empty-state__text">Click <b>3-SD BB Scan</b>, <b>RSI Divergence</b>, or any scanner above to scan your 48 Bot Tickers.</div>
         </div>
       `;
       hideAuxUI();
@@ -3211,7 +3211,7 @@ async function loadPremarketMovers(forceRefresh = false) {
     const subtitleEl = document.getElementById("pmSubtitle");
     if (subtitleEl && data.display_date) {
       const modeLabel = data.is_live_premarket ? "Live Trading" : "Session Recap";
-      subtitleEl.textContent = `Watchlist + Top 50 Universe • ${data.display_date} (${modeLabel})`;
+      subtitleEl.textContent = `Bot Tickers Universe • ${data.display_date} (${modeLabel})`;
     }
 
     // Status Pill & Dot
@@ -3232,7 +3232,7 @@ async function loadPremarketMovers(forceRefresh = false) {
     // Universe Text
     const universeText = document.getElementById("pmUniverseText");
     if (universeText && data.universe_info) {
-      universeText.textContent = `Universe: Watchlist + Top 50 (${data.universe_info.total_tickers} Stocks)`;
+      universeText.textContent = `Universe: Bot Tickers (${data.universe_info.total_tickers} Stocks)`;
     }
 
     // Updated As Of

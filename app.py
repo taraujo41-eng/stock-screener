@@ -675,7 +675,7 @@ def scan_watchlist():
         cfg = normalize_bb_config(merged)
 
     scan_progress["phase_label"] = (
-        f"Initiating Watchlist 3-SD Bollinger Band scan ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})..."
+        f"Initiating Bot List 3-SD Bollinger Band scan ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})..."
     )
 
     def _run():

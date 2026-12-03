@@ -3362,7 +3362,7 @@ def rsi_divergence_full_market_scan(tickers=None, extended_hours=False):
     start_time = time.time()
 
     if tickers:
-        _update_progress("init", f"Loading {len(tickers)} tickers for RSI divergence scan...", 0, len(tickers), pct=2)
+        _update_progress("init", f"Loading {len(tickers)} Bot Tickers for RSI divergence scan...", 0, len(tickers), pct=2)
     else:
         _update_progress("init", "Loading ticker universe...", 0, 0, pct=0)
         tickers = get_us_tickers()
@@ -3393,7 +3393,7 @@ def rsi_divergence_full_market_scan(tickers=None, extended_hours=False):
     # 2. Analyze candles for RSI divergence
     for i, (sym, df_daily) in enumerate(daily_data.items()):
         pct = 85 + int((i / len(daily_data)) * 15) if len(daily_data) else 100
-        _update_progress("analyzing", f"Analyzing RSI divergence for {sym}...", i, len(daily_data), ticker=sym, found=len(results), pct=pct)
+        _update_progress("analyzing", f"Analyzing Bot List ({i+1}/{len(daily_data)}): {sym} (RSI Divergence)...", i, len(daily_data), ticker=sym, found=len(results), pct=pct)
         try:
             if df_daily is None or len(df_daily) < 20:
                 continue
@@ -5384,7 +5384,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
     total = len(tickers)
     scan_title = "Top 50 Scan" if mode == "top50" else "Watchlist 3-SD BB Scan"
-    prefix = "Top 50" if mode == "top50" else "Watchlist"
+    prefix = "Bot List"
 
     if mode == "top50":
         scan_subtitle = "Premarket High/Low Breakouts (5m candles)"
@@ -5392,7 +5392,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
         def _on_dl_progress(i, tot, sym):
             pct = int((i / tot) * 35) if tot else 0
-            _update_progress("downloading", f"Downloading {prefix}: {sym} (5m candles)...", i, tot, ticker=sym, found=0, pct=pct)
+            _update_progress("downloading", f"Downloading {prefix} ({i}/{tot}): {sym} (5m candles)...", i, tot, ticker=sym, found=0, pct=pct)
 
         candle_data = fetch_batch_concurrent(
             tickers, days=5, max_workers=20,
@@ -5405,7 +5405,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
         for i, sym in enumerate(tickers):
             pct = 35 + int((i / total) * 60) if total else 95
-            _update_progress("analyzing", f"Analyzing {prefix}: {sym} (Premarket Breakout)...", i, total, ticker=sym, found=len(results), pct=pct)
+            _update_progress("analyzing", f"Analyzing {prefix} ({i+1}/{total}): {sym} (Premarket Breakout)...", i, total, ticker=sym, found=len(results), pct=pct)
             try:
                 df = candle_data.get(sym)
                 if df is None or len(df) < 5:
@@ -5428,7 +5428,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
         def _on_dl_progress(i, tot, sym):
             pct = int((i / tot) * 35) if tot else 0
-            _update_progress("downloading", f"Downloading {prefix}: {sym} (Daily candles)...", i, tot, ticker=sym, found=0, pct=pct)
+            _update_progress("downloading", f"Downloading {prefix} ({i}/{tot}): {sym} (Daily candles)...", i, tot, ticker=sym, found=0, pct=pct)
 
         lookback_days = max(120, cfg["length"] * 4)
         candle_data = fetch_batch_concurrent(
@@ -5442,7 +5442,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
         for i, sym in enumerate(tickers):
             pct = 35 + int((i / total) * 60) if total else 95
-            _update_progress("analyzing", f"Analyzing {prefix}: {sym} (3-SD Bollinger Band)...", i, total, ticker=sym, found=len(results), pct=pct)
+            _update_progress("analyzing", f"Analyzing {prefix} ({i+1}/{total}): {sym} (3-SD Bollinger Band)...", i, total, ticker=sym, found=len(results), pct=pct)
             try:
                 df = candle_data.get(sym)
                 if df is None or df.empty:
@@ -5497,7 +5497,7 @@ def intraday_retest_scan(tickers, watchlist_set=None, top50_set=None):
 
     def _on_dl_progress(i, tot, sym):
         pct = int((i / tot) * 35) if tot else 0
-        _update_progress("downloading", f"Downloading 5m candles: {sym}...", i, tot, ticker=sym, found=0, pct=pct)
+        _update_progress("downloading", f"Downloading Bot List ({i}/{tot}): {sym} (5m candles)...", i, tot, ticker=sym, found=0, pct=pct)
 
     candle_data = fetch_batch_concurrent(
         tickers, days=5, max_workers=20,
@@ -5512,7 +5512,7 @@ def intraday_retest_scan(tickers, watchlist_set=None, top50_set=None):
         pct = 35 + int((i / total) * 60) if total else 95
         _update_progress(
             "analyzing",
-            f"Analyzing {sym} (VWAP / 8 EMA Retest)...",
+            f"Analyzing Bot List ({i+1}/{total}): {sym} (VWAP / 8 EMA Retest)...",
             i, total, ticker=sym, found=len(results), pct=pct
         )
         try:
@@ -5635,7 +5635,7 @@ def unusual_options_full_market_scan(tickers=None, extended_hours=False):
         tickers = prefilter_liquid_optionable(tickers)
         _update_progress("init", f"Pre-filter done: {len(tickers)} liquid tickers.", 0, len(tickers), pct=5)
     else:
-        _update_progress("init", f"Loaded {len(tickers)} watchlist tickers...", 0, len(tickers), pct=5)
+        _update_progress("init", f"Loaded {len(tickers)} Bot Tickers...", 0, len(tickers), pct=5)
 
     total = len(tickers)
     results = []

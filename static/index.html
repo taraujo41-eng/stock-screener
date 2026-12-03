@@ -333,7 +333,7 @@
             </span>
             <div>
               <h2 class="movers-title">Premarket Movers</h2>
-              <p class="movers-subtitle" id="pmSubtitle">Watchlist &amp; Top 50 Universe • Live Premarket Action</p>
+              <p class="movers-subtitle" id="pmSubtitle">Bot Tickers Universe • Live Premarket Action</p>
             </div>
           </div>
           <div class="pm-header-actions">
@@ -341,7 +341,7 @@
               <span class="poll-indicator" id="pmPollIndicator"></span>
               <span id="pmAutoPollText">Live Poll: OFF</span>
             </button>
-            <button class="movers-refresh-btn pm-refresh-btn" id="premarketRefreshBtn" onclick="triggerPremarketRefresh()" title="Rescan premarket data for all Watchlist + Top 50 stocks">
+            <button class="movers-refresh-btn pm-refresh-btn" id="premarketRefreshBtn" onclick="triggerPremarketRefresh()" title="Rescan premarket data for Bot Tickers">
               <span class="refresh-spinner hidden" id="pmSpinner"></span>
               <span id="pmRefreshText">Refresh Premarket</span>
             </button>
@@ -356,7 +356,7 @@
           </div>
           <div class="pm-universe-pill" id="pmUniverseBadge">
             <span class="pm-universe-dot"></span>
-            <span id="pmUniverseText">Universe: Watchlist + Top 50 (165 Stocks)</span>
+            <span id="pmUniverseText">Universe: Bot Tickers (48 Stocks)</span>
           </div>
           <span class="movers-asof" id="pmAsOfText">Updated: —</span>
         </div>
@@ -475,10 +475,10 @@
       <!-- Full Universe Table View (Hidden by default, shown when subtab 'all' selected) -->
       <div class="movers-all-wrap hidden" id="pmAllWrap">
         <div class="movers-all-header">
-          <div class="movers-all-title">Full Watchlist + Top 50 Premarket Performance</div>
+          <div class="movers-all-title">Bot Tickers Premarket Performance</div>
           <div class="pm-filter-controls">
             <select class="pm-universe-select" id="pmUniverseFilterSelect" onchange="filterAllPremarket()">
-              <option value="all">All Stocks (Watchlist + Top 50)</option>
+              <option value="all">All Bot Tickers</option>
               <option value="watchlist">Watchlist Only</option>
               <option value="top50">Top 50 Only</option>
               <option value="gainers">Gainers Only</option>
@@ -526,7 +526,7 @@
             </span>
             <div>
               <h2 class="movers-title">Market Close Movers</h2>
-              <p class="movers-subtitle" id="moversSubtitle">Official Top 10 Gainers &amp; Losers for Watchlist Tickers</p>
+              <p class="movers-subtitle" id="moversSubtitle">Official Top 10 Gainers &amp; Losers for Bot Tickers</p>
             </div>
           </div>
           <button class="movers-refresh-btn" id="moversRefreshBtn" onclick="triggerMoversRefresh()" title="Rescan and recalculate official closing prices">
@@ -574,7 +574,7 @@
       <!-- Summary KPI Grid -->
       <div class="movers-kpi-grid">
         <div class="movers-kpi">
-          <span class="movers-kpi__label">Watchlist Scanned</span>
+          <span class="movers-kpi__label">Bot Tickers Scanned</span>
           <span class="movers-kpi__val" id="moversKpiTotal">0</span>
           <span class="movers-kpi__sub" id="moversKpiBreadth">0 / 0</span>
         </div>
@@ -607,7 +607,7 @@
           Losers (10)
         </button>
         <button class="movers-subtab" id="subtabAll" onclick="setMoversSubtab('all')">
-          All Watchlist
+          All Bot Tickers
         </button>
       </div>
 
@@ -647,7 +647,7 @@
       <!-- Full Watchlist Table View (Hidden by default, shown when subtab 'all' selected) -->
       <div class="movers-all-wrap hidden" id="moversAllWrap">
         <div class="movers-all-header">
-          <div class="movers-all-title">Full Watchlist Performance</div>
+          <div class="movers-all-title">Full Bot Tickers Performance</div>
           <div class="movers-search-wrap">
             <input type="text" class="movers-search-input" id="moversSearchInput" placeholder="Filter ticker or name..." oninput="filterAllMovers(this.value)">
           </div>
@@ -896,6 +896,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=9.1"></script>
+  <script src="/app.js?v=9.2"></script>
 </body>
 </html>

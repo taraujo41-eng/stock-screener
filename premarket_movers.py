@@ -425,13 +425,31 @@ def scan_premarket_universe(on_progress=None):
 
     return result_data
 
+def _is_premarket_cache_stale(cache):
+    """Return True if cached premarket data includes non-Bot tickers or exceeds Bot list size."""
+    if not isinstance(cache, dict):
+        return True
+    bot_tickers, _ = get_combined_universe()
+    bot_set = set(bot_tickers)
+    if not bot_set:
+        return False
+    total_scanned = (cache.get("stats") or {}).get("total_scanned") or (cache.get("universe_info") or {}).get("total_tickers") or 0
+    if total_scanned > len(bot_set):
+        return True
+    for item in cache.get("all_movers") or []:
+        sym = str((item or {}).get("ticker") or "").strip().upper()
+        if sym and sym not in bot_set:
+            return True
+    return False
+
+
 def get_premarket_movers_data(force_refresh=False):
     """
     Returns premarket movers data. If cached and not force_refresh, returns cache.
     Otherwise runs a fresh scan.
     """
     cache = load_premarket_cache()
-    if cache and not force_refresh:
+    if cache and not force_refresh and not _is_premarket_cache_stale(cache):
         # Dynamically refresh current session status info in response
         session_type, status_text, is_live, time_str = get_market_session_info()
         cache["session_type"] = session_type
