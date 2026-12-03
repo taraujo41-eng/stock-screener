@@ -88,8 +88,37 @@ _movers_progress = {
     "timestamp": None
 }
 
+def load_bot_tickers():
+    """Load deduplicated uppercase Bot Tickers from SCAN_DATA_DIR or repo root top50_stocks.json."""
+    candidates = [
+        os.path.join(SCAN_DATA_DIR, "top50_stocks.json"),
+        os.path.join(_APP_DIR, "top50_stocks.json"),
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                with open(path, "r") as f:
+                    data = json.load(f)
+                if isinstance(data, list) and len(data) > 0:
+                    seen = set()
+                    out = []
+                    for item in data:
+                        if isinstance(item, dict) and item.get("ticker"):
+                            sym = str(item["ticker"]).strip().upper()
+                            if sym and sym not in seen:
+                                seen.add(sym)
+                                out.append(sym)
+                    if out:
+                        return out
+            except Exception:
+                pass
+    return []
+
 def load_watchlist():
-    """Load current tickers from watchlist.json."""
+    """Load current Bot Tickers list (falling back to watchlist.json only if Bot list missing)."""
+    bot_tickers = load_bot_tickers()
+    if bot_tickers:
+        return bot_tickers
     if os.path.exists(WATCHLIST_FILE):
         try:
             with open(WATCHLIST_FILE, "r") as f:

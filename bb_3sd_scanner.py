@@ -498,6 +498,28 @@ def send_3sd_telegram_alert(results, config=None):
 
 
 def _load_default_watchlist():
+    bot_paths = [
+        os.path.join(os.getenv("SCAN_DATA_DIR", os.path.dirname(__file__)), "top50_stocks.json"),
+        os.path.join(os.path.dirname(__file__), "top50_stocks.json"),
+    ]
+    for p in bot_paths:
+        if os.path.exists(p):
+            try:
+                with open(p, "r") as f:
+                    data = json.load(f)
+                if isinstance(data, list) and data:
+                    seen = set()
+                    out = []
+                    for item in data:
+                        if isinstance(item, dict) and item.get("ticker"):
+                            sym = str(item["ticker"]).strip().upper()
+                            if sym and sym not in seen:
+                                seen.add(sym)
+                                out.append(sym)
+                    if out:
+                        return out
+            except Exception:
+                pass
     wl_paths = [
         os.path.join(os.getenv("SCAN_DATA_DIR", os.path.dirname(__file__)), "watchlist.json"),
         os.path.join(os.path.dirname(__file__), "watchlist.json"),

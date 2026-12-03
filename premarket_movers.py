@@ -115,50 +115,51 @@ def load_watchlist_tickers():
     return wl or ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "SPY", "QQQ"]
 
 def load_top50_stocks():
-    """Load top 50 stocks with ranks and metadata."""
-    if os.path.exists(TOP_50_STOCKS_FILE):
-        try:
-            with open(TOP_50_STOCKS_FILE, "r") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    return data
-        except Exception:
-            pass
+    """Load Bot Tickers list from SCAN_DATA_DIR first, falling back to repo top50_stocks.json."""
+    candidates = [
+        os.path.join(SCAN_DATA_DIR, "top50_stocks.json"),
+        TOP_50_STOCKS_FILE,
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                with open(path, "r") as f:
+                    data = json.load(f)
+                    if isinstance(data, list) and len(data) > 0:
+                        return data
+            except Exception:
+                pass
     return []
 
 def get_combined_universe():
     """
-    Combines Watchlist and Top 50 stocks into a single deduplicated universe.
+    Returns ONLY the Bot Tickers universe (from top50_stocks.json) so Premarket
+    scans stay aligned with the Bot list.
     Returns:
-      tickers: list of uppercase ticker strings
+      tickers: list of deduplicated uppercase ticker strings
       meta_map: dict of {ticker: {"name": ..., "in_watchlist": bool, "in_top50": bool, "top50_rank": int|None, "tags": [...]}}
     """
-    wl_tickers = set(load_watchlist_tickers())
     top50_list = load_top50_stocks()
-    top50_map = {s["ticker"].strip().upper(): s for s in top50_list if isinstance(s, dict) and "ticker" in s}
+    top50_map = {}
+    for s in top50_list:
+        if isinstance(s, dict) and s.get("ticker"):
+            sym = str(s["ticker"]).strip().upper()
+            if sym and sym not in top50_map:
+                top50_map[sym] = s
 
-    all_symbols = sorted(list(wl_tickers.union(set(top50_map.keys()))))
+    all_symbols = sorted(top50_map.keys())
     meta_map = {}
 
     for sym in all_symbols:
-        in_wl = sym in wl_tickers
-        in_t50 = sym in top50_map
-        t50_data = top50_map.get(sym, {})
+        t50_data = top50_map[sym]
         rank = t50_data.get("rank")
-
-        # Resolve name
         name = COMPANY_NAMES.get(sym) or t50_data.get("name") or sym
-
-        tags = []
-        if in_wl:
-            tags.append("Watchlist")
-        if in_t50:
-            tags.append(f"Top 50 #{rank}" if rank else "Top 50")
+        tags = [f"Bot #{rank}" if rank else "Bot"]
 
         meta_map[sym] = {
             "name": name,
-            "in_watchlist": in_wl,
-            "in_top50": in_t50,
+            "in_watchlist": False,
+            "in_top50": True,
             "top50_rank": rank,
             "tags": tags
         }

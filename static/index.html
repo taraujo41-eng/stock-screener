@@ -55,7 +55,7 @@
     <div id="scannerView">
       <!-- Compact Scanner Mode Line -->
       <div class="mode-info">
-        <p class="mode-desc" id="modeDesc">Watchlist: Daily 3-SD Bollinger Bands • Bot: 5m PM Breakouts • Retest: 5m VWAP / 8 EMA</p>
+        <p class="mode-desc" id="modeDesc">All Scanners → Bot List • 3-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)</p>
       </div>
 
       <!-- Market Sentiment Live Card -->
@@ -122,10 +122,10 @@
 
       <!-- Scan Buttons Grid -->
       <div class="scan-grid">
-        <button class="scan-btn" id="scanBtn" onclick="runScan('watchlist')" title="3-SD Bollinger Band Watchlist Scanner: Lower/Upper 3-SD Touches &amp; Pierces with Liquidity, Volume Spike &amp; RSI Filters">
+        <button class="scan-btn" id="scanBtn" onclick="runScan('watchlist')" title="3-SD Bollinger Band Scanner (Bot Tickers): Lower/Upper 3-SD Touches &amp; Pierces with Liquidity, Volume Spike &amp; RSI Filters">
           <div class="scan-btn__spinner"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          <span class="scan-btn__text">Watchlist 3-SD BB</span>
+          <span class="scan-btn__text">3-SD BB Scan</span>
         </button>
         <button class="scan-btn scan-btn--top50" id="scanTop50Btn" onclick="runScan('top50')">
           <div class="scan-btn__spinner"></div>
@@ -142,7 +142,7 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
           <span class="scan-btn__text">Unusual Options</span>
         </button>
-        <button class="scan-btn scan-btn--retest" id="scanIntradayRetestBtn" onclick="runScan('intraday_retest')" title="Intraday 5m Scan (Watchlist + Bot Tickers): Active VWAP or 8 EMA Retests Above Premarket High &amp; Below Premarket Low">
+        <button class="scan-btn scan-btn--retest" id="scanIntradayRetestBtn" onclick="runScan('intraday_retest')" title="Intraday 5m Scan (Bot Tickers): Active VWAP or 8 EMA Retests Above Premarket High &amp; Below Premarket Low">
           <div class="scan-btn__spinner"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>
           <span class="scan-btn__text">Intraday VWAP / 8 EMA Retest (PMH / PML)</span>
@@ -886,7 +886,7 @@
         </button>
       </div>
 
-      <div class="modal__count" id="top50Count">50 TICKERS • SCANNED BY 5M PMB BOT</div>
+      <div class="modal__count" id="top50Count">BOT TICKERS • SCANNED BY ALL TABS &amp; 5M PMB BOT</div>
 
       <div class="top50-list" id="top50Container">
         <!-- Rendered dynamically via JS -->
@@ -896,6 +896,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=9.0"></script>
+  <script src="/app.js?v=9.1"></script>
 </body>
 </html>

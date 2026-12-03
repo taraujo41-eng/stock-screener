@@ -36,7 +36,7 @@ function fmtEta(seconds) {
 function updateModeDesc() {
   const desc = document.getElementById("modeDesc");
   const subtitle = document.getElementById("headerSubtitle");
-  if (desc) desc.textContent = "Watchlist: Daily 3-SD Bollinger Bands • Bot: 5m PM Breakouts • Retest: 5m VWAP / 8 EMA";
+  if (desc) desc.textContent = "All Scanners → Bot List • 3-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)";
   if (subtitle) subtitle.textContent = "3-SD BB & 5m PMB Scanner";
 }
 
@@ -252,7 +252,7 @@ async function fetchLiveMarketSentiment(force = false, isBackground = false) {
 
 async function loadLastWatchlistScan() {
   const scanBtn = document.getElementById("scanBtn");
-  if (scanBtn) scanBtn.querySelector(".scan-btn__text").textContent = "📋 Scan Watchlist (3-SD BB)";
+  if (scanBtn) scanBtn.querySelector(".scan-btn__text").textContent = "📋 3-SD BB Scan (Bot List)";
   try {
     showSkeleton();
     const res = await fetch("/api/scan/watchlist/results");
@@ -272,7 +272,7 @@ async function loadLastWatchlistScan() {
     <div class="empty-state">
       <div class="empty-state__icon">🎯</div>
       <div class="empty-state__title">3-SD Bollinger Band Scanner Ready</div>
-      <div class="empty-state__text">Tap <b>Scan Watchlist (3-SD BB)</b> to scan for Lower &amp; Upper 3-Standard-Deviation Bollinger Band touches/pierces<br>(Adjustable via <b>Rules</b>: length, SD mult, price/volume liquidity, volume spike &amp; RSI)</div>
+      <div class="empty-state__text">Tap <b>3-SD BB Scan (Bot List)</b> to scan your Bot List for Lower &amp; Upper 3-Standard-Deviation Bollinger Band touches/pierces<br>(Adjustable via <b>Rules</b>: length, SD mult, price/volume liquidity, volume spike &amp; RSI)</div>
     </div>
   `;
   hideAuxUI();
@@ -1254,22 +1254,23 @@ function displayResults(data) {
   document.getElementById("tsValue").textContent = data.timestamp;
 
   const badge = document.getElementById("scanBadge");
+  const scannedSuffix = data.tickers_scanned ? ` • ${data.tickers_scanned} tickers` : "";
   if (data.mode === "unusual_options") {
-    badge.textContent = `⚡ Unusual Options Sweeps — Watchlist (${data.count || 0} contracts)`;
+    badge.textContent = `⚡ Unusual Options Sweeps — Bot List${scannedSuffix} (${data.count || 0} contracts)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "top50") {
-    badge.textContent = `🔥 Top 50 Stocks — PM Breakouts (${data.count || 0} setups)`;
+    badge.textContent = `🔥 Bot List — PM Breakouts${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "intraday_retest") {
-    badge.textContent = `🎯 Intraday 5m VWAP / 8 EMA Retest — Above PMH & Below PML (${data.count || 0} setups)`;
+    badge.textContent = `🎯 Intraday 5m VWAP / 8 EMA Retest — Bot List${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "rsidiv") {
-    badge.textContent = `📊 Daily RSI Divergence — Watchlist (${data.count || 0} setups)`;
+    badge.textContent = `📊 Daily RSI Divergence — Bot List${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "watchlist") {
     const bbCfg = data.bb_config;
     const cfgHint = bbCfg ? ` (${bbCfg.length} SMA ± ${bbCfg.mult}σ, ${bbCfg.scan_mode})` : "";
-    badge.textContent = `🎯 3-SD Bollinger Band — Watchlist${cfgHint} (${data.count || 0} setups)`;
+    badge.textContent = `🎯 3-SD Bollinger Band — Bot List${cfgHint}${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.tickers_scanned) {
     badge.textContent = `Scanned ${data.tickers_scanned.toLocaleString()} tickers`;

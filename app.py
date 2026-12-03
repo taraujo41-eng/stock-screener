@@ -128,9 +128,17 @@ def save_top50_stocks(stocks):
             print(f"Error saving bot tickers to {p}: {e}")
 
 def load_top50_tickers():
-    """Return list of ticker symbols for bot tickers."""
+    """Return deduplicated uppercase list of Bot Tickers (source of truth for all scanner tabs)."""
     stocks = load_top50_stocks()
-    return [s["ticker"] for s in stocks if isinstance(s, dict) and "ticker" in s]
+    seen = set()
+    out = []
+    for s in stocks:
+        if isinstance(s, dict) and s.get("ticker"):
+            sym = str(s["ticker"]).strip().upper()
+            if sym and sym not in seen:
+                seen.add(sym)
+                out.append(sym)
+    return out
 
 DEFAULT_WATCHLIST = ["AAPL", "MSFT", "TSLA", "AMZN", "GOOGL", "META", "NVDA", "NFLX", "AMD", "SPY", "QQQ"]
 
@@ -366,13 +374,14 @@ def scan_options():
     def _run():
         try:
             et_tz = get_ny_timezone()
-            watchlist = load_watchlist()
-            df = options_watchlist_scan(watchlist, extended_hours=extended_hours)
+            bot_tickers = load_top50_tickers()
+            df = options_watchlist_scan(bot_tickers, extended_hours=extended_hours)
             results_data = {
                 "ok": True,
                 "mode": "options",
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(df) if not df.empty else 0,
+                "tickers_scanned": len(bot_tickers),
                 "results": df.to_dict(orient="records") if not df.empty else [],
             }
             app.config["LAST_OPTIONS_RESULTS"] = results_data
@@ -416,16 +425,16 @@ def scan_options_tight_spreads():
     def _run():
         try:
             et_tz = get_ny_timezone()
-            watchlist = load_watchlist()
-            tickers = watchlist if use_watchlist else None
-            df = tight_spread_options_scan(tickers=tickers)
-            if not df.empty and watchlist:
-                df = df[df["Ticker"].isin(watchlist)]
+            bot_tickers = load_top50_tickers()
+            df = tight_spread_options_scan(tickers=bot_tickers)
+            if not df.empty and bot_tickers:
+                df = df[df["Ticker"].isin(bot_tickers)]
             results_data = {
                 "ok": True,
                 "mode": "options_spreads",
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(df) if not df.empty else 0,
+                "tickers_scanned": len(bot_tickers),
                 "results": df.to_dict(orient="records") if not df.empty else [],
             }
             app.config["LAST_OPTIONS_SPREADS_RESULTS"] = results_data
@@ -589,7 +598,7 @@ def scan_rsidiv():
     def _run():
         try:
             et_tz = get_ny_timezone()
-            tickers = load_watchlist()
+            tickers = load_top50_tickers()
             df = rsi_divergence_full_market_scan(tickers=tickers, extended_hours=extended_hours)
             mkt_sentiment = get_market_sentiment(force=True)
             results_data = {
@@ -598,6 +607,7 @@ def scan_rsidiv():
                 "scan_id": scan_id,
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(df) if not df.empty else 0,
+                "tickers_scanned": len(tickers),
                 "market_sentiment": mkt_sentiment,
                 "results": df.to_dict(orient="records") if not df.empty else [],
             }
@@ -671,12 +681,12 @@ def scan_watchlist():
     def _run():
         try:
             et_tz = get_ny_timezone()
-            current_watchlist = load_watchlist()
+            bot_tickers = load_top50_tickers()
             with open("/tmp/scan_debug.log", "a") as f:
-                f.write(f"[{datetime.now()}] 3-SD BB Scan started for {len(current_watchlist)} tickers\n")
-            df = watchlist_scan(current_watchlist, extended_hours=extended_hours, bb_config=cfg)
+                f.write(f"[{datetime.now()}] 3-SD BB Scan started for {len(bot_tickers)} bot tickers\n")
+            df = watchlist_scan(bot_tickers, extended_hours=extended_hours, bb_config=cfg)
             if not df.empty:
-                df = df[df["Ticker"].isin(current_watchlist)]
+                df = df[df["Ticker"].isin(bot_tickers)]
             raw_records = df.to_dict(orient="records") if not df.empty else []
             clean_records = sanitize_for_json(raw_records)
             mkt_sentiment = get_market_sentiment(force=True)
@@ -686,6 +696,7 @@ def scan_watchlist():
                 "scan_id": scan_id,
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(clean_records),
+                "tickers_scanned": len(bot_tickers),
                 "bb_config": cfg,
                 "market_sentiment": mkt_sentiment,
                 "results": clean_records,
@@ -720,14 +731,14 @@ def get_scan_debug_log():
 
 @app.route("/api/scan/watchlist/sync", methods=["GET", "POST"])
 def scan_watchlist_sync():
-    """Run a synchronous mini watchlist scan for diagnostic testing."""
+    """Run a synchronous mini bot-list scan for diagnostic testing."""
     try:
-        current_watchlist = load_watchlist()[:5]
+        bot_tickers = load_top50_tickers()[:5]
         cfg = load_watchlist_bb_config()
-        df = watchlist_scan(current_watchlist, extended_hours=False, bb_config=cfg)
+        df = watchlist_scan(bot_tickers, extended_hours=False, bb_config=cfg)
         return jsonify({
             "ok": True,
-            "tickers": current_watchlist,
+            "tickers": bot_tickers,
             "bb_config": cfg,
             "count": len(df) if not df.empty else 0,
             "results": df.to_dict(orient="records") if not df.empty else []
@@ -742,16 +753,16 @@ def scan_watchlist_sync():
 
 @app.route("/api/debug-watchlist-scan", methods=["GET"])
 def debug_watchlist_scan():
-    """Diagnostic route: run watchlist scan synchronously and return raw output or exception trace."""
+    """Diagnostic route: run 3-SD BB scan synchronously on Bot Tickers."""
     try:
-        current_watchlist = load_watchlist()
+        bot_tickers = load_top50_tickers()
         cfg = load_watchlist_bb_config()
-        df = watchlist_scan(current_watchlist[:10], extended_hours=False, bb_config=cfg)
+        df = watchlist_scan(bot_tickers[:10], extended_hours=False, bb_config=cfg)
         raw_records = df.to_dict(orient="records") if not df.empty else []
         clean_records = sanitize_for_json(raw_records)
         return jsonify({
             "ok": True,
-            "tickers_count": len(current_watchlist[:10]),
+            "tickers_count": len(bot_tickers[:10]),
             "signals_count": len(clean_records),
             "results": clean_records
         })
@@ -865,7 +876,7 @@ def scan_top50_results():
 
 @app.route("/api/scan/intraday-retest", methods=["POST"])
 def scan_intraday_retest():
-    """Start an intraday 5m VWAP / 8 EMA retest scan (Above PMH & Below PML) on Watchlist + Bot Tickers."""
+    """Start an intraday 5m VWAP / 8 EMA retest scan (Above PMH & Below PML) on Bot Tickers."""
     if not _acquire_scan("IntradayRetest-User"):
         return _scan_conflict_response()
     scan_id = str(int(time.time() * 1000))
@@ -875,16 +886,14 @@ def scan_intraday_retest():
     def _run():
         try:
             et_tz = get_ny_timezone()
-            wl_tickers = [t.strip().upper() for t in load_watchlist() if isinstance(t, str) and t.strip()]
-            top50_tickers = [t.strip().upper() for t in load_top50_tickers() if isinstance(t, str) and t.strip()]
-            combined_tickers = sorted(set(wl_tickers).union(set(top50_tickers)))
+            top50_tickers = load_top50_tickers()
 
             with open("/tmp/scan_debug.log", "a") as f:
-                f.write(f"[{datetime.now()}] Intraday Retest scan started for {len(combined_tickers)} combined tickers\n")
+                f.write(f"[{datetime.now()}] Intraday Retest scan started for {len(top50_tickers)} bot tickers\n")
 
             df = intraday_retest_scan(
-                combined_tickers,
-                watchlist_set=set(wl_tickers),
+                top50_tickers,
+                watchlist_set=set(),
                 top50_set=set(top50_tickers),
             )
             raw_records = df.to_dict(orient="records") if not df.empty else []
@@ -896,7 +905,7 @@ def scan_intraday_retest():
                 "scan_id": scan_id,
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(clean_records),
-                "tickers_scanned": len(combined_tickers),
+                "tickers_scanned": len(top50_tickers),
                 "market_sentiment": mkt_sentiment,
                 "results": clean_records,
             }
@@ -1021,12 +1030,14 @@ def scan_options_watchlist():
         global _scan_running
         try:
             et_tz = get_ny_timezone()
-            df = options_watchlist_scan(user_watchlist, extended_hours=extended_hours)
+            bot_tickers = load_top50_tickers()
+            df = options_watchlist_scan(bot_tickers, extended_hours=extended_hours)
             results_data = {
                 "ok": True,
                 "mode": "options_watchlist",
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(df) if not df.empty else 0,
+                "tickers_scanned": len(bot_tickers),
                 "results": df.to_dict(orient="records") if not df.empty else [],
             }
             app.config["LAST_OPTIONS_WATCHLIST_RESULTS"] = results_data
@@ -1073,7 +1084,7 @@ def scan_unusual_options():
     def _run():
         try:
             et_tz = get_ny_timezone()
-            tickers = load_watchlist()
+            tickers = load_top50_tickers()
             df = unusual_options_full_market_scan(tickers=tickers, extended_hours=extended_hours)
             mkt_sentiment = get_market_sentiment(force=True)
             results_data = {
@@ -1082,6 +1093,7 @@ def scan_unusual_options():
                 "scan_id": scan_id,
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(df) if not df.empty else 0,
+                "tickers_scanned": len(tickers),
                 "market_sentiment": mkt_sentiment,
                 "results": df.to_dict(orient="records") if not df.empty else [],
             }

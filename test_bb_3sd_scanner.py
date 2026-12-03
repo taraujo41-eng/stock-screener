@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -7,6 +8,8 @@ import numpy as np
 import pandas as pd
 
 import bb_3sd_scanner
+import daily_movers
+import premarket_movers
 import reversal_scanner
 import app as scanner_app
 
@@ -181,6 +184,68 @@ class TestBB3SDScanner(unittest.TestCase):
                 self.assertEqual(data_reset["config"]["length"], 20)
                 self.assertEqual(data_reset["config"]["mult"], 3.0)
                 self.assertEqual(data_reset["config"]["scan_mode"], "both")
+
+    def test_all_scanners_use_only_bot_tickers(self):
+        bot_list_raw = [
+            {"rank": 1, "ticker": " nvda ", "name": "NVIDIA"},
+            {"rank": 2, "ticker": "TSLA", "name": "Tesla"},
+            {"rank": 3, "ticker": "NVDA", "name": "NVIDIA dup"},
+            {"rank": 4, "ticker": "aapl", "name": "Apple"},
+        ]
+        expected_bot = ["NVDA", "TSLA", "AAPL"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "top50_stocks.json"), "w") as f:
+                json.dump(bot_list_raw, f)
+            with open(os.path.join(tmpdir, "watchlist.json"), "w") as f:
+                json.dump(["ZZZZ", "YYYY", "XXXX"], f)
+
+            with patch.object(scanner_app, "SCAN_DATA_DIR", tmpdir):
+                self.assertEqual(scanner_app.load_top50_tickers(), expected_bot)
+
+            with patch.object(premarket_movers, "SCAN_DATA_DIR", tmpdir):
+                pm_tickers, pm_meta = premarket_movers.get_combined_universe()
+                self.assertEqual(set(pm_tickers), set(expected_bot))
+                self.assertNotIn("ZZZZ", pm_tickers)
+                self.assertTrue(all(pm_meta[t]["in_top50"] for t in pm_tickers))
+
+            with patch.object(daily_movers, "SCAN_DATA_DIR", tmpdir):
+                dm_tickers = daily_movers.load_watchlist()
+                self.assertEqual(dm_tickers, expected_bot)
+                self.assertNotIn("ZZZZ", dm_tickers)
+
+        # Verify all 4 scan endpoints pass ONLY bot tickers (not watchlist)
+        captured = {}
+
+        class _SyncThread:
+            def __init__(self, target, **kwargs):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        client = scanner_app.app.test_client()
+        with patch.object(scanner_app, "load_top50_tickers", return_value=expected_bot), \
+             patch.object(scanner_app, "load_watchlist", return_value=["ZZZZ", "YYYY"]), \
+             patch.object(scanner_app, "save_last_scan"), \
+             patch.object(scanner_app, "get_market_sentiment", return_value={"sentiment": "Neutral"}), \
+             patch.object(scanner_app, "_acquire_scan", return_value=True), \
+             patch.object(scanner_app, "_release_scan"), \
+             patch.object(scanner_app.threading, "Thread", _SyncThread), \
+             patch.object(scanner_app, "watchlist_scan", side_effect=lambda t, **kw: captured.__setitem__("watchlist", list(t)) or pd.DataFrame()), \
+             patch.object(scanner_app, "rsi_divergence_full_market_scan", side_effect=lambda tickers=None, **kw: captured.__setitem__("rsidiv", list(tickers)) or pd.DataFrame()), \
+             patch.object(scanner_app, "unusual_options_full_market_scan", side_effect=lambda tickers=None, **kw: captured.__setitem__("unusual", list(tickers)) or pd.DataFrame()), \
+             patch.object(scanner_app, "intraday_retest_scan", side_effect=lambda t, **kw: captured.__setitem__("retest", (list(t), set(kw.get("watchlist_set", set())))) or pd.DataFrame()):
+
+            self.assertEqual(client.post("/api/scan/watchlist", json={}).status_code, 200)
+            self.assertEqual(client.post("/api/scan/rsidiv", json={"force": True}).status_code, 200)
+            self.assertEqual(client.post("/api/scan/unusual-options", json={}).status_code, 200)
+            self.assertEqual(client.post("/api/scan/intraday-retest", json={}).status_code, 200)
+
+        self.assertEqual(captured["watchlist"], expected_bot)
+        self.assertEqual(captured["rsidiv"], expected_bot)
+        self.assertEqual(captured["unusual"], expected_bot)
+        self.assertEqual(captured["retest"], (expected_bot, set()))
 
 
 if __name__ == "__main__":
