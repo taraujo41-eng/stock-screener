@@ -363,6 +363,46 @@ def notify_webull_token_expired(context="Bot Health Check", detail=None, expirin
         return False
 
 
+_last_delayed_options_alert_time = 0.0
+
+
+def notify_realtime_options_lost(context="Market Data Check", detail=None, throttle_secs=14400):
+    """
+    Sends a throttled Telegram (& SMS if configured) notification whenever real-time
+    Webull options data is inactive and quotes fall back to 15-min delayed guest mode.
+    """
+    global _last_delayed_options_alert_time
+    now = time.time()
+    if now - _last_delayed_options_alert_time < throttle_secs:
+        return False
+    _last_delayed_options_alert_time = now
+
+    detail_line = f"\n<b>Detail:</b> {detail}" if detail else ""
+    msg = (
+        "⚠️ <b>LIVE WEBULL OPTIONS DATA INACTIVE (DELAYED MODE)</b>\n\n"
+        f"<b>Trigger:</b> {context}{detail_line}\n"
+        "<b>Status:</b> Real-time OPRA options quotes are unavailable — running in 15-min delayed mode.\n\n"
+        "🔧 <b>Action Required:</b>\n"
+        "Refresh your Webull session <code>WEBULL_ACCESS_TOKEN</code> / <code>WEBULL_DID</code> "
+        "(or run <code>login_webull.py</code>), or verify OpenAPI <code>US_OPTION</code> subscription."
+    )
+    sms_text = (
+        f"⚠️ Live Webull options data inactive ({context}). "
+        "Refresh WEBULL_ACCESS_TOKEN/WEBULL_DID or verify OpenAPI US_OPTION."
+    )
+
+    try:
+        delivered = send_telegram_notification(msg)
+        alert_method = os.getenv("ALERT_METHOD", "TELEGRAM").upper()
+        if alert_method in ("SMS", "BOTH"):
+            send_sms_notification(sms_text)
+        logger.warning(f"[Webull Options Alert] Delivered delayed-options alert (context: {context}).")
+        return bool(delivered)
+    except Exception as e:
+        logger.error(f"[Webull Options Alert] Failed to send delayed-options alert: {e}")
+        return False
+
+
 def check_openapi_token_health(context="Token Health Check", warn_days=2):
     """
     Inspects conf/token.txt and only alerts Telegram if the OpenAPI token is
@@ -1002,9 +1042,15 @@ def bot_loop():
 
             # Proactively refresh Webull session if needed and alert only if OpenAPI conf/token.txt is expired or expiring soon
             try:
-                from data_fetcher import refresh_webull_session_if_needed
+                from data_fetcher import refresh_webull_session_if_needed, get_market_data_status
                 refresh_webull_session_if_needed()
                 check_openapi_token_health(context="Market Hours Scan Loop", warn_days=2)
+                mkt_status = get_market_data_status()
+                if not mkt_status.get("realtime_options_ready"):
+                    notify_realtime_options_lost(
+                        context="Market Hours Scan Loop",
+                        detail="Webull session unauthenticated or US_OPTION unsubscribed — options quotes are 15-min delayed",
+                    )
             except Exception as tok_err:
                 logger.debug(f"Token health check error: {tok_err}")
 
@@ -1208,6 +1254,7 @@ def start_bot_thread():
                     else:
                         opt_err = diag.get("webull_openapi_options_error") or diag.get("webull_unofficial_options_mode")
                         logger.warning(f"⚠️ Real-time options data NOT active on startup ({opt_err}).")
+                        notify_realtime_options_lost(context="Bot Startup Verification", detail=str(opt_err))
                 except Exception as diag_err:
                     logger.warning(f"Startup market-data check failed: {diag_err}")
 

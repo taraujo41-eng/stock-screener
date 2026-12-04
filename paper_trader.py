@@ -150,8 +150,8 @@ class PaperTrader:
     def _notify_delayed_data_once(self, ticker_or_ctx, detail):
         """Send alert when live real-time options data is unavailable."""
         try:
-            from indicator_bot import notify_webull_token_expired
-            notify_webull_token_expired(context=str(ticker_or_ctx), detail=str(detail))
+            from indicator_bot import notify_realtime_options_lost
+            notify_realtime_options_lost(context=str(ticker_or_ctx), detail=str(detail))
         except Exception as e:
             logger.debug(f"[PaperTrader] Failed to send delayed-data Telegram warning: {e}")
 
@@ -789,16 +789,17 @@ class PaperTrader:
                 f"Bid ${best['bid']:.2f} | Ask ${best['ask']:.2f} | Mid ${best['mid']:.2f} | Spread {best.get('spread_pct', 0)}%"
             )
 
-            if not is_realtime and not self.allow_delayed_options and not force:
-                logger.warning(
-                    f"[PaperTrader] ⛔ Blocked entry on {ticker}: options data source '{quote_source}' is NOT real-time. "
-                    f"Enable US_OPTION in Webull OpenAPI Portal (or set ALLOW_DELAYED_OPTIONS_TRADING=true)."
-                )
+            if not is_realtime and not force:
                 self._notify_delayed_data_once(
-                    f"Blocked entry on {ticker} ({best['symbol']})",
+                    f"{'Blocked' if not self.allow_delayed_options else 'Delayed'} entry on {ticker} ({best['symbol']})",
                     f"Quote source was {quote_source} (15-min delayed)"
                 )
-                return None
+                if not self.allow_delayed_options:
+                    logger.warning(
+                        f"[PaperTrader] ⛔ Blocked entry on {ticker}: options data source '{quote_source}' is NOT real-time. "
+                        f"Enable US_OPTION in Webull OpenAPI Portal (or set ALLOW_DELAYED_OPTIONS_TRADING=true)."
+                    )
+                    return None
 
             # 2. Risk check (skipped if force=True)
             ask_price = best.get("ask", best["mid"])
@@ -1096,8 +1097,12 @@ class PaperTrader:
                 else trade_record.get("is_realtime", True)
             )
             entry_opt_price = float(trade_record.get("entry_price", 0.0) or 0.0)
-            is_stop_exit = any(s in str(reason).lower() for s in ("stop", "emergency", "loss", "sl"))
-            if not is_rt and is_stop_exit and exit_price is not None and entry_opt_price > 0 and exit_price > entry_opt_price:
+            reason_lower = str(reason).lower()
+            is_adverse_stop = (
+                reason_lower not in ("trailing_stop", "breakeven_stop", "time_stop")
+                and any(s in reason_lower for s in ("stop_loss", "hard_emergency_stop", "structural_stop", "emergency", "loss"))
+            )
+            if not is_rt and is_adverse_stop and exit_price is not None and entry_opt_price > 0 and exit_price > entry_opt_price:
                 estimated_price = self.estimate_option_exit_price(trade_record)
                 logger.warning(
                     f"[PaperTrader] ⚠️ Delayed quote anomaly detected on stop-out ({reason}): Delayed quote exit "

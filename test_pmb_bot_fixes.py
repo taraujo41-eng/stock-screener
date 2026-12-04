@@ -172,5 +172,101 @@ class TestA4TrendPullbackBot(unittest.TestCase):
             self.assertIsNone(indicator_bot.evaluate_ticker_process("TEST", _build_a4_df(last_rth_time="10:15", break_trend_stack=True)))
 
 
+class TestPaperTraderExitAndAlertFixes(unittest.TestCase):
+    def _make_pt(self):
+        import paper_trader
+        pt = paper_trader.PaperTrader.__new__(paper_trader.PaperTrader)
+        pt._api_client = None
+        pt._trade_client = None
+        pt._account_id = None
+        pt._logged_in = True
+        pt._is_real_paper_account = False
+        pt._trade_log = {"trades": [], "daily_stats": {}}
+        pt._open_positions = []
+        pt._monitor_thread = None
+        pt._lock = paper_trader.threading.Lock()
+        pt.max_daily_loss = 0.0
+        return pt
+
+    def test_trailing_stop_not_overridden_on_delayed_quote(self):
+        import paper_trader
+        pt = self._make_pt()
+        trade = {
+            "id": 99,
+            "ticker": "SPY",
+            "option_symbol": "SPY261211C00740000",
+            "strike": 740.0,
+            "type": "CALL",
+            "signal_type": "bullish",
+            "entry_price": 5.51,
+            "quantity": 1,
+            "status": "open",
+            "is_realtime": False,
+        }
+        pt._trade_log["trades"].append(trade)
+        pt._open_positions.append(trade)
+
+        with patch.object(paper_trader, "_save_trade_log"), \
+             patch("indicator_bot.send_telegram_notification"), \
+             patch.object(pt, "estimate_option_exit_price", return_value=4.00) as mock_est:
+            ok = pt.close_position(trade, exit_price=6.66, reason="trailing_stop")
+
+        self.assertTrue(ok)
+        mock_est.assert_not_called()
+        self.assertEqual(trade["exit_price"], 6.66)
+        self.assertEqual(trade["pnl"], 115.0)
+        self.assertEqual(trade["exit_reason"], "trailing_stop")
+
+    def test_hard_emergency_and_structural_stop_still_guarded_on_delayed_quote(self):
+        import paper_trader
+        for reason in ("hard_emergency_stop", "structural_stop_vwap"):
+            with self.subTest(reason=reason):
+                pt = self._make_pt()
+                trade = {
+                    "id": 100,
+                    "ticker": "HOOD",
+                    "option_symbol": "HOOD261218C00075000",
+                    "strike": 75.0,
+                    "type": "CALL",
+                    "signal_type": "bullish",
+                    "entry_price": 5.51,
+                    "quantity": 1,
+                    "status": "open",
+                    "is_realtime": False,
+                }
+                pt._trade_log["trades"].append(trade)
+                pt._open_positions.append(trade)
+
+                with patch.object(paper_trader, "_save_trade_log"), \
+                     patch("indicator_bot.send_telegram_notification"), \
+                     patch.object(pt, "estimate_option_exit_price", return_value=4.80) as mock_est:
+                    ok = pt.close_position(trade, exit_price=6.00, reason=reason)
+
+                self.assertTrue(ok)
+                mock_est.assert_called_once()
+                self.assertEqual(trade["exit_price"], 4.80)
+
+    def test_notify_realtime_options_lost_throttles(self):
+        orig_ts = indicator_bot._last_delayed_options_alert_time
+        indicator_bot._last_delayed_options_alert_time = 0.0
+        try:
+            with patch("indicator_bot.send_telegram_notification", return_value=True) as mock_tg:
+                first = indicator_bot.notify_realtime_options_lost(
+                    context="Unit Test",
+                    detail="Delayed feed",
+                    throttle_secs=14400,
+                )
+                second = indicator_bot.notify_realtime_options_lost(
+                    context="Unit Test",
+                    detail="Delayed feed",
+                    throttle_secs=14400,
+                )
+            self.assertTrue(first)
+            self.assertFalse(second)
+            self.assertEqual(mock_tg.call_count, 1)
+        finally:
+            indicator_bot._last_delayed_options_alert_time = orig_ts
+
+
 if __name__ == "__main__":
     unittest.main()
