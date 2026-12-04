@@ -16,8 +16,10 @@ import getpass
 import json
 from dotenv import load_dotenv
 
-# Load existing environment variables
-load_dotenv()
+# Load existing environment variables anchored to script directory
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+_ENV_FILE = os.path.join(_APP_DIR, ".env")
+load_dotenv(_ENV_FILE)
 
 
 def main():
@@ -29,7 +31,10 @@ def main():
     print("immediately activated for the stock screener & option trading bot.\n")
 
     try:
-        from webull import webull
+        try:
+            from webull.webull import webull
+        except ImportError:
+            from webull import webull
     except ImportError:
         print("❌ Error: 'webull' package not found. Run: pip install webull")
         sys.exit(1)
@@ -194,7 +199,7 @@ def main():
         sys.exit(1)
 
 
-def _update_env_file(key, value, env_path=".env"):
+def _update_env_file(key, value, env_path=_ENV_FILE):
     """Update or append an environment variable to the local .env file."""
     if not os.path.exists(env_path):
         return
@@ -222,6 +227,8 @@ def _update_env_file(key, value, env_path=".env"):
 
 def _send_success_notification():
     try:
+        if _APP_DIR not in sys.path:
+            sys.path.insert(0, _APP_DIR)
         from indicator_bot import send_telegram_notification
         send_telegram_notification(
             "✅ <b>WEBULL SESSION AUTHENTICATED</b>\n\n"
