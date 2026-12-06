@@ -95,6 +95,7 @@ def get_market_index_alignment(max_age_seconds=45):
         from data_fetcher import fetch_one
         spy_df = fetch_one("SPY", days=2, interval="5m", includePrePost="true")
         qqq_df = fetch_one("QQQ", days=2, interval="5m", includePrePost="true")
+        smh_df = fetch_one("SMH", days=2, interval="5m", includePrePost="true")
 
         # Resilient fallback to yfinance if Webull data is unavailable or empty
         if spy_df is None or len(spy_df) < 2:
@@ -108,6 +109,13 @@ def get_market_index_alignment(max_age_seconds=45):
             try:
                 import yfinance as yf
                 qqq_df = yf.Ticker("QQQ").history(period="2d", interval="5m", prepost=True)
+            except Exception:
+                pass
+
+        if smh_df is None or len(smh_df) < 2:
+            try:
+                import yfinance as yf
+                smh_df = yf.Ticker("SMH").history(period="2d", interval="5m", prepost=True)
             except Exception:
                 pass
 
@@ -128,6 +136,7 @@ def get_market_index_alignment(max_age_seconds=45):
 
         spy_above, spy_c, spy_vwap = _check_vwap(spy_df)
         qqq_above, qqq_c, qqq_vwap = _check_vwap(qqq_df)
+        smh_above, smh_c, smh_vwap = _check_vwap(smh_df)
 
         # Nov 9-13 Winning Criteria: Broad market session VWAP alignment
         long_ok = (spy_above is True) or (qqq_above is True)
@@ -142,12 +151,15 @@ def get_market_index_alignment(max_age_seconds=45):
             summary_parts.append(f"SPY {'Above' if spy_above else 'Below'} VWAP (${spy_c:.2f}/${spy_vwap:.2f})")
         if qqq_above is not None:
             summary_parts.append(f"QQQ {'Above' if qqq_above else 'Below'} VWAP (${qqq_c:.2f}/${qqq_vwap:.2f})")
+        if smh_above is not None:
+            summary_parts.append(f"SMH {'Above' if smh_above else 'Below'} VWAP (${smh_c:.2f}/${smh_vwap:.2f})")
         if sent_label:
             summary_parts.append(f"Macro: {sent_label} ({sent_score}/100)")
 
         _index_vwap_cache = {
             "spy_above_vwap": spy_above,
             "qqq_above_vwap": qqq_above,
+            "smh_above_vwap": smh_above,
             "long_aligned": long_ok,
             "short_aligned": short_ok,
             "sentiment_label": sent_label,
@@ -452,7 +464,7 @@ def check_openapi_token_health(context="Token Health Check", warn_days=2):
         return (False, "error", None)
 
 
-def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=None, reason=None, score=None, grade=None, rvol=None, zone_summary=None, in_zone=False, sentiment_align=None, market_sentiment_summary=None, tech_trend=None, hod=None, lod=None, pm_high=None, pm_low=None, ema8=None, confluence=None, stop_loss=None, target_1=None, target_2=None):
+def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=None, reason=None, score=None, grade=None, rvol=None, zone_summary=None, in_zone=False, sentiment_align=None, market_sentiment_summary=None, tech_trend=None, hod=None, lod=None, pm_high=None, pm_low=None, ema8=None, confluence=None, stop_loss=None, target_1=None, target_2=None, strategy=None):
     grade_str = grade or ("A+" if (score and score >= 19) else "A")
     grade_icon = "⭐️" if grade_str == "A+" else "🔥"
 
@@ -467,7 +479,8 @@ def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=Non
     tp2_str = f"${target_2:.2f}" if target_2 else (f"${target_1:.2f}" if target_1 else "N/A")
     pmh_str = f"${pm_high:.2f}" if pm_high else "N/A"
     pml_str = f"${pm_low:.2f}" if pm_low else "N/A"
-    zone_title = "5-MIN PMH/PML TREND PULLBACK"
+    is_ff_orb15 = (strategy == "FRESH_FUEL_ORB15_SHORT")
+    zone_title = "5-MIN FRESH-FUEL 15M ORB SHORT" if is_ff_orb15 else "5-MIN PMH/PML TREND PULLBACK"
 
     logger.info(f"🔔 {grade_str} {zone_title} SIGNAL on {ticker}: {action} | Setup: {reason} | Price=${last_price:.2f}, VWAP=${vwap_target:.2f}, 8EMA={f'${ema8:.2f}' if ema8 else 'N/A'} | Hard SL={sl_str} | 2R Target={tp1_str}")
     
@@ -497,7 +510,10 @@ def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=Non
 
     send_reversal_alert = os.getenv("SEND_REVERSAL_ALERTS", "false").lower() in ("true", "1", "yes")
 
-    struct_invalidation = f"5m candle close below VWAP (${vwap_target:.2f}) or PMH ({pmh_str})" if signal_type == "bullish" else f"5m candle close above VWAP (${vwap_target:.2f}) or PML ({pml_str})"
+    if is_ff_orb15:
+        struct_invalidation = "50% off @ 2R -> Breakeven -> 50% runner exited on complete 5m candle strictly above 8 EMA"
+    else:
+        struct_invalidation = f"5m candle close below VWAP (${vwap_target:.2f}) or PMH ({pmh_str})" if signal_type == "bullish" else f"5m candle close above VWAP (${vwap_target:.2f}) or PML ({pml_str})"
 
     # 1. Send SMS Notification
     if send_reversal_alert and alert_method in ("SMS", "BOTH"):
@@ -560,7 +576,8 @@ def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=Non
                 ema8=ema8,
                 stop_loss_price=stop_loss,
                 target_1_price=target_1,
-                target_2_price=target_2
+                target_2_price=target_2,
+                strategy=strategy
             )
             if result:
                 trade_executed = True
@@ -668,7 +685,9 @@ def evaluate_ticker_process(ticker, df):
         if pm_range_pct < 0.25:
             return None
 
-        # 1. Active Trading Window: 09:55 - 12:30 ET
+        # 1. Active Trading Windows:
+        #    - Fresh-Fuel 15m ORB Short: 09:50 - 11:00 ET (runs alongside A4)
+        #    - A4 Trend Pullback:        09:55 - 12:30 ET
         last_dt = rth_bars.index[-1]
         ny_tz = get_ny_timezone()
         if hasattr(last_dt, "tzinfo") and last_dt.tzinfo is not None:
@@ -676,9 +695,14 @@ def evaluate_ticker_process(ticker, df):
         else:
             dt_ny = last_dt
         mins_from_midnight = dt_ny.hour * 60 + dt_ny.minute
-        earliest_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "595"))  # 09:55 AM ET
-        latest_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "750"))      # 12:30 PM ET
-        if mins_from_midnight < earliest_mins or mins_from_midnight > latest_mins:
+        earliest_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "595"))  # 09:55 AM ET (A4)
+        latest_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "750"))      # 12:30 PM ET (A4)
+        ff_enabled = os.getenv("FF_ORB15_ENABLED", "true").lower() in ("true", "1", "yes")
+        ff_start_mins = int(os.getenv("FF_ORB15_START_MINS", "590"))       # 09:50 AM ET
+        ff_end_mins = int(os.getenv("FF_ORB15_END_MINS", "660"))           # 11:00 AM ET
+        in_a4_window = (earliest_mins <= mins_from_midnight <= latest_mins)
+        in_ff_window = ff_enabled and (ff_start_mins <= mins_from_midnight <= ff_end_mins)
+        if not in_a4_window and not in_ff_window:
             return None
 
         # 2. Intraday Anchors (VWAP from 09:30 AM open, 8 EMA, 21 EMA)
@@ -744,6 +768,98 @@ def evaluate_ticker_process(ticker, df):
         target_1_px = 0.0
         target_2r_px = 0.0
         r_risk = 0.0
+
+        # ── Strategy B: Fresh-Fuel 15m ORB Short (09:50 - 11:00 ET, alongside A4) ──
+        # Backtested 60d: +23.99R (47.8% WR) on -1% to -4% gap + 15m ORL breakdown + Sector ETF < VWAP
+        if in_ff_window and len(rth_bars) >= 4:
+            prev_rth = df[df.index.date < today_date].between_time("09:30", "16:00")
+            if not prev_rth.empty:
+                prev_day_close = float(prev_rth["Close"].iloc[-1])
+                rth_open_px = float(rth_bars["Open"].iloc[0])
+                gap_pct = ((rth_open_px - prev_day_close) / prev_day_close * 100.0) if prev_day_close > 0 else 0.0
+                ff_min_gap = float(os.getenv("FF_ORB15_MIN_GAP_PCT", "1.0"))
+                ff_max_gap = float(os.getenv("FF_ORB15_MAX_GAP_PCT", "4.0"))
+                or15_low = float(rth_bars["Low"].iloc[:3].min())
+                semi_group = {"NVDA", "AMD", "AVGO", "ARM", "MU", "TSM", "MRVL", "QCOM", "INTC", "SMH"}
+                smh_above = market_align.get("smh_above_vwap")
+                leader_name = "SMH" if (ticker in semi_group and smh_above is not None) else "QQQ"
+                leader_below_vwap = (smh_above is False) if (ticker in semi_group and smh_above is not None) else (qqq_above is False)
+
+                if (
+                    (-ff_max_gap <= gap_pct <= -ff_min_gap)
+                    and leader_below_vwap
+                    and (close_price < or15_low)
+                    and (close_price < current_vwap)
+                    and (close_price < open_price)
+                ):
+                    ff_risk = min(
+                        max((current_vwap + 0.25 * current_atr) - close_price, close_price * 0.005),
+                        1.5 * current_atr,
+                    )
+                    ff_stop_px = close_price + ff_risk
+                    ff_target_2r = close_price - (2.0 * ff_risk)
+                    best_ff_opt = None
+                    try:
+                        from reversal_scanner import find_best_option
+                        best_ff_opt = find_best_option(
+                            ticker=ticker,
+                            signal_type="bearish",
+                            last_price=close_price,
+                            min_dte=int(os.getenv("OPTIONS_MIN_DTE", "0")),
+                            max_dte=int(os.getenv("OPTIONS_MAX_DTE", "30")),
+                            target_delta_min=0.45,
+                            target_delta_max=0.60,
+                            min_oi=500,
+                            max_spread_dollars=float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30")),
+                            max_spread_pct=2.0,
+                        )
+                    except Exception as ex:
+                        logger.debug(f"Option search error (FF ORB15) for {ticker}: {ex}")
+
+                    if best_ff_opt:
+                        ff_reason = (
+                            f"5m Fresh-Fuel 15m ORB Short | Gap {gap_pct:.1f}% | <OR15L (${or15_low:.2f}) & <VWAP (${current_vwap:.2f}) | "
+                            f"{leader_name} < VWAP | 2R Target: ${ff_target_2r:.2f} (50% @ 2R + 8EMA Whole-Candle Runner) 🩸"
+                        )
+                        logger.info(
+                            f"[{ticker}] 🎯 A+ FRESH-FUEL 15M ORB SHORT! Price: ${close_price:.2f} | Gap: {gap_pct:.1f}% | "
+                            f"OR15L: ${or15_low:.2f} | VWAP: ${current_vwap:.2f} | {leader_name} < VWAP | SL: ${ff_stop_px:.2f} | 2R: ${ff_target_2r:.2f}"
+                        )
+                        return {
+                            'action': 'SELL',
+                            'type': 'bearish',
+                            'price': close_price,
+                            'vwap': round(current_vwap, 2),
+                            'ema8': round(current_ema8, 2),
+                            'ema21': round(current_ema21, 2),
+                            'stop_loss': round(ff_stop_px, 2),
+                            'target_1': round(ff_target_2r, 2),
+                            'target_2': round(ff_target_2r, 2),
+                            'pm_high': round(pm_high, 2),
+                            'pm_low': round(pm_low, 2),
+                            'r_risk': round(ff_risk, 2),
+                            'hod': round(hod, 2),
+                            'lod': round(lod, 2),
+                            'confluence': f"Fresh-Fuel Gap ({gap_pct:.1f}%) + 15m ORB Breakdown ({leader_name} < VWAP)",
+                            'rsi': 50.0,
+                            'rvol': round(rvol, 1),
+                            'score': 20,
+                            'grade': 'A+',
+                            'reason': ff_reason,
+                            'time': rth_bars.index[-1],
+                            'zone_summary': f"OR15L ${or15_low:.2f} / Gap {gap_pct:.1f}%",
+                            'in_zone': True,
+                            'zone_details': {'pm_high': pm_high, 'pm_low': pm_low, 'or15_low': or15_low, 'gap_pct': round(gap_pct, 2), 'hod': hod, 'lod': lod, 'stop_loss': ff_stop_px, 'target_1': ff_target_2r, 'r_risk': ff_risk},
+                            'sentiment_align': f"{leader_name} Below VWAP 🎯",
+                            'tech_trend': "Fresh-Fuel 15m ORB Breakdown",
+                            'market_sentiment': "Bearish",
+                            'market_sentiment_summary': market_align.get("summary", ""),
+                            'suggested_option': best_ff_opt,
+                            'strategy': "FRESH_FUEL_ORB15_SHORT",
+                        }
+
+        if not in_a4_window:
+            return None
 
         # Minimum risk cushion: at least 0.8% of stock price or $0.25 (prevents micro-stops)
         min_risk_cushion = max(0.25, close_price * 0.008)
@@ -1027,14 +1143,17 @@ def bot_loop():
                 time.sleep(300)
                 continue
 
-            # Trading window check: 9:55 AM to 12:30 PM ET (scans & trade entries only within window)
+            # Trading window check: starts at 9:50 AM ET (Fresh-Fuel 15m ORB Short) / 9:55 AM ET (A4) through 12:30 PM ET
             ny_tz = get_ny_timezone()
             now = datetime.now(ny_tz)
             current_mins = now.hour * 60 + now.minute
-            earliest_trade_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "595"))  # 9:55 AM ET
-            if current_mins < earliest_trade_mins:
-                open_hr = earliest_trade_mins // 60
-                open_mn = earliest_trade_mins % 60
+            earliest_trade_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "595"))  # 9:55 AM ET (A4)
+            ff_enabled = os.getenv("FF_ORB15_ENABLED", "true").lower() in ("true", "1", "yes")
+            ff_start_mins = int(os.getenv("FF_ORB15_START_MINS", "590"))           # 9:50 AM ET (Fresh-Fuel ORB15)
+            scan_start_mins = min(earliest_trade_mins, ff_start_mins) if ff_enabled else earliest_trade_mins
+            if current_mins < scan_start_mins:
+                open_hr = scan_start_mins // 60
+                open_mn = scan_start_mins % 60
                 suffix = "AM" if open_hr < 12 else "PM"
                 disp_hr = open_hr if open_hr <= 12 else open_hr - 12
                 if disp_hr == 0:
@@ -1199,7 +1318,8 @@ def bot_loop():
                             confluence=res.get('confluence'),
                             stop_loss=res.get('stop_loss'),
                             target_1=res.get('target_1'),
-                            target_2=res.get('target_2')
+                            target_2=res.get('target_2'),
+                            strategy=res.get('strategy')
                         )
                         if placed:
                             _record_alert(ticker, direction, res['price'])

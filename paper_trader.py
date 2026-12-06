@@ -628,7 +628,7 @@ class PaperTrader:
 
     # ── Order Placement ─────────────────────────────────────────────
 
-    def place_option_order(self, ticker, signal_type, last_price, vwap_target=None, zone_summary=None, in_zone=False, setup_reason=None, hod=None, lod=None, pmh=None, pml=None, ema8=None, stop_loss_price=None, target_1_price=None, target_2_price=None, force=False):
+    def place_option_order(self, ticker, signal_type, last_price, vwap_target=None, zone_summary=None, in_zone=False, setup_reason=None, hod=None, lod=None, pmh=None, pml=None, ema8=None, stop_loss_price=None, target_1_price=None, target_2_price=None, force=False, strategy=None):
         """
         Find the best option contract for the signal and place an order.
 
@@ -661,14 +661,16 @@ class PaperTrader:
                 logger.error("[PaperTrader] Cannot place order — not logged in")
                 return None
 
-        # Guard: Trading window check (allow trade entries only from 9:55 AM to 12:30 PM ET)
-        if not force and (self.earliest_trade_mins > 0 or self.latest_trade_mins > 0):
+        # Guard: Trading window check (09:50 AM ET for Fresh-Fuel 15m ORB Short; 09:55 AM ET for A4)
+        is_ff_orb15 = (strategy == "FRESH_FUEL_ORB15_SHORT")
+        eff_earliest_mins = min(self.earliest_trade_mins, int(os.getenv("FF_ORB15_START_MINS", "590"))) if (is_ff_orb15 and self.earliest_trade_mins > 0) else self.earliest_trade_mins
+        if not force and (eff_earliest_mins > 0 or self.latest_trade_mins > 0):
             ny_tz = get_ny_timezone()
             now = datetime.now(ny_tz)
             current_mins = now.hour * 60 + now.minute
-            if self.earliest_trade_mins > 0 and current_mins < self.earliest_trade_mins:
-                open_hr = self.earliest_trade_mins // 60
-                open_mn = self.earliest_trade_mins % 60
+            if eff_earliest_mins > 0 and current_mins < eff_earliest_mins:
+                open_hr = eff_earliest_mins // 60
+                open_mn = eff_earliest_mins % 60
                 suffix = "AM" if open_hr < 12 else "PM"
                 disp_hr = open_hr if open_hr <= 12 else open_hr - 12
                 if disp_hr == 0:
@@ -687,6 +689,20 @@ class PaperTrader:
                 logger.info(
                     f"[PaperTrader] ⏳ Outside trading window (trading allowed until {disp_hr}:{close_mn:02d} {suffix} ET) — skipping {ticker}"
                 )
+                return None
+
+        # Per-strategy daily cap for Fresh-Fuel 15m ORB Short (default max 2/day)
+        if not force and is_ff_orb15:
+            max_ff_daily = int(os.getenv("FF_ORB15_MAX_DAILY_TRADES", "2"))
+            today_str = datetime.now(get_ny_timezone()).strftime("%Y-%m-%d")
+            ff_today = sum(
+                1 for t in self._trade_log.get("trades", [])
+                if t.get("strategy") == "FRESH_FUEL_ORB15_SHORT"
+                and not t.get("is_test")
+                and str(t.get("entry_time", "")).startswith(today_str)
+            )
+            if ff_today >= max_ff_daily:
+                logger.info(f"[PaperTrader] ⚠️ Fresh-Fuel 15m ORB daily limit reached ({ff_today}/{max_ff_daily}) — skipping {ticker}")
                 return None
 
         # Verify ticker is in approved Top 50 list (skipped if force=True)
@@ -911,6 +927,7 @@ class PaperTrader:
                 "zone": zone_summary,
                 "in_zone": in_zone,
                 "setup": setup_reason,
+                "strategy": strategy or "PMH_PML_TREND_PULLBACK",
                 "status": "open",
                 "is_test": bool(force),
                 "exit_price": None,
@@ -1393,40 +1410,92 @@ class PaperTrader:
                                         continue
 
                                 elif sig == "bearish":
-                                    # 1. Hard Emergency Stop (Max Loss Protection: candle high >= hard_sl or current price >= hard_sl)
-                                    if hard_sl and (c_high >= hard_sl or curr_stock_price >= hard_sl):
-                                        logger.info(
-                                            f"[PaperTrader] 🛑 HARD EMERGENCY STOP on {trade['ticker']} | "
-                                            f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Hard SL=${hard_sl:.2f}"
-                                        )
-                                        positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
-                                        continue
+                                    is_ff_orb15 = (trade.get("strategy") == "FRESH_FUEL_ORB15_SHORT")
+                                    if is_ff_orb15:
+                                        # ── Fresh-Fuel 15m ORB Short Exits (H3 Hybrid: 50% @ 2R -> BE -> 50% Whole 5m Candle > 8 EMA) ──
+                                        entry_stock = trade.get("stock_price_at_entry")
+                                        if not trade.get("tp1_hit"):
+                                            # 1. Hard Stop (VWAP + 0.25 ATR, capped 1.5 ATR)
+                                            if hard_sl and (c_high >= hard_sl or curr_stock_price >= hard_sl):
+                                                logger.info(
+                                                    f"[PaperTrader] 🛑 FF-ORB15 HARD STOP on {trade['ticker']} | "
+                                                    f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Hard SL=${hard_sl:.2f}"
+                                                )
+                                                positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
+                                                continue
+                                            # 2. 2.0R Target -> Scale 50% & lock Breakeven + activate Whole-Candle 8 EMA runner
+                                            if tp_2r and (c_low <= tp_2r or curr_stock_price <= tp_2r):
+                                                if current_qty > 1:
+                                                    scale_qty = max(1, current_qty // 2)
+                                                    trade["tp1_hit"] = True
+                                                    trade["runner_active"] = True
+                                                    trade["breakeven_locked"] = True
+                                                    trade_log_dirty = True
+                                                    logger.info(
+                                                        f"[PaperTrader] 🎯 FF-ORB15 2R PARTIAL (50%) on {trade['ticker']} | "
+                                                        f"Target=${tp_2r:.2f} hit -> closing {scale_qty}/{current_qty}, runner trailed by whole 5m candle > 8 EMA"
+                                                    )
+                                                    positions_to_close.append((trade, "profit_target_2r_partial", current_price, scale_qty))
+                                                    continue
+                                                else:
+                                                    logger.info(
+                                                        f"[PaperTrader] 🎯 FF-ORB15 2R FULL TARGET on {trade['ticker']} (1 contract) | Target=${tp_2r:.2f} hit"
+                                                    )
+                                                    positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
+                                                    continue
+                                        else:
+                                            # Runner active after 2R partial:
+                                            # 1. Stock Breakeven Stop at entry_stock
+                                            if entry_stock and (c_high >= entry_stock or curr_stock_price >= entry_stock):
+                                                logger.info(
+                                                    f"[PaperTrader] 🛡️ FF-ORB15 RUNNER BREAKEVEN STOP on {trade['ticker']} | "
+                                                    f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Entry=${entry_stock:.2f}"
+                                                )
+                                                positions_to_close.append((trade, "breakeven_runner_stop", current_price, current_qty))
+                                                continue
+                                            # 2. Strict Whole 5m Candle strictly above 8 EMA (c_low > c_ema8)
+                                            if c_ema8 and (c_low > c_ema8):
+                                                logger.info(
+                                                    f"[PaperTrader] 🏁 FF-ORB15 RUNNER 8 EMA WHOLE-CANDLE EXIT on {trade['ticker']} | "
+                                                    f"Complete 5m candle above 8 EMA (Low=${c_low:.2f} > 8EMA=${c_ema8:.2f})"
+                                                )
+                                                positions_to_close.append((trade, "ema8_whole_candle_runner", current_price, current_qty))
+                                                continue
+                                    else:
+                                        # 1. Hard Emergency Stop (Max Loss Protection: candle high >= hard_sl or current price >= hard_sl)
+                                        if hard_sl and (c_high >= hard_sl or curr_stock_price >= hard_sl):
+                                            logger.info(
+                                                f"[PaperTrader] 🛑 HARD EMERGENCY STOP on {trade['ticker']} | "
+                                                f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Hard SL=${hard_sl:.2f}"
+                                            )
+                                            positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
+                                            continue
 
-                                    # 2. Structural Stop (Early Invalidation: 5m candle closes above VWAP or PML)
-                                    if c_vwap and (c_close > c_vwap + stop_buf):
-                                        logger.info(
-                                            f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
-                                            f"5m Candle Closed Above VWAP (Close=${c_close:.2f} > VWAP=${c_vwap:.2f})"
-                                        )
-                                        positions_to_close.append((trade, "structural_stop_vwap", current_price, current_qty))
-                                        continue
+                                        # 2. Structural Stop (Early Invalidation: 5m candle closes above VWAP or PML)
+                                        if c_vwap and (c_close > c_vwap + stop_buf):
+                                            logger.info(
+                                                f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
+                                                f"5m Candle Closed Above VWAP (Close=${c_close:.2f} > VWAP=${c_vwap:.2f})"
+                                            )
+                                            positions_to_close.append((trade, "structural_stop_vwap", current_price, current_qty))
+                                            continue
 
-                                    if pml and (c_close > pml + stop_buf):
-                                        logger.info(
-                                            f"[PaperTrader] 🛑 STRUCTURAL STOP (PML Invalidation) on {trade['ticker']} | "
-                                            f"5m Candle Closed Above PML (Close=${c_close:.2f} > PML=${pml:.2f})"
-                                        )
-                                        positions_to_close.append((trade, "structural_stop_pml", current_price, current_qty))
-                                        continue
+                                        if pml and (c_close > pml + stop_buf):
+                                            logger.info(
+                                                f"[PaperTrader] 🛑 STRUCTURAL STOP (PML Invalidation) on {trade['ticker']} | "
+                                                f"5m Candle Closed Above PML (Close=${c_close:.2f} > PML=${pml:.2f})"
+                                            )
+                                            positions_to_close.append((trade, "structural_stop_pml", current_price, current_qty))
+                                            continue
 
-                                    # 3. Profit Target (2:1 Asymmetry / 2R)
-                                    if tp_2r and (c_low <= tp_2r or curr_stock_price <= tp_2r):
-                                        logger.info(
-                                            f"[PaperTrader] 🎯 2:1 PROFIT TARGET HIT on {trade['ticker']} | "
-                                            f"Target=${tp_2r:.2f} reached (Candle Low=${c_low:.2f}, Current=${curr_stock_price:.2f})"
-                                        )
-                                        positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
-                                        continue
+                                        # 3. Profit Target (2:1 Asymmetry / 2R)
+                                        if tp_2r and (c_low <= tp_2r or curr_stock_price <= tp_2r):
+                                            logger.info(
+                                                f"[PaperTrader] 🎯 2:1 PROFIT TARGET HIT on {trade['ticker']} | "
+                                                f"Target=${tp_2r:.2f} reached (Candle Low=${c_low:.2f}, Current=${curr_stock_price:.2f})"
+                                            )
+                                            positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
+                                            continue
                     except Exception as ex:
                         logger.debug(f"[PaperTrader] 5m strategy exit check error for {trade['ticker']}: {ex}")
 
