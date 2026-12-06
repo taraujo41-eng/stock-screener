@@ -751,9 +751,12 @@ def evaluate_ticker_process(ticker, df):
         close_pos_long = ((close_price - low_price) / bar_range) if bar_range > 0 else 0.0
         close_pos_short = ((high_price - close_price) / bar_range) if bar_range > 0 else 0.0
 
+        # Require price to be a real distance beyond the PMH/PML (not a one-tick breakout)
+        level_buf = float(os.getenv("A4_ENTRY_BUFFER_ATR", "0.20")) * current_atr
+
         # Long Setup Evaluation (A4: PMH + 8EMA > 21EMA > VWAP Pullback Bounce)
         long_trend_ok = (
-            (close_price > pm_high)
+            (close_price > pm_high + level_buf)
             and (current_ema8 > current_ema21)
             and (current_ema21 > current_vwap)
             and (close_price > current_ema8)
@@ -782,7 +785,7 @@ def evaluate_ticker_process(ticker, df):
 
         # Short Setup Evaluation (A4: PML + 8EMA < 21EMA < VWAP Pullback Rejection)
         short_trend_ok = (
-            (close_price < pm_low)
+            (close_price < pm_low - level_buf)
             and (current_ema8 < current_ema21)
             and (current_ema21 < current_vwap)
             and (close_price < current_ema8)

@@ -1314,6 +1314,17 @@ class PaperTrader:
                                 c_ema8 = float(ema8_s.loc[last_closed.name]) if last_closed.name in ema8_s.index else float(ema8_s.iloc[-1])
                                 sig = trade.get("signal_type", "bullish")
 
+                                # 5m ATR(14) on today's RTH bars -> buffer for structural-stop whipsaw protection
+                                try:
+                                    _prev_c = rth_bars["Close"].shift(1)
+                                    _tr = (rth_bars["High"] - rth_bars["Low"]).combine((rth_bars["High"] - _prev_c).abs(), max).combine((rth_bars["Low"] - _prev_c).abs(), max)
+                                    _atr = float(_tr.rolling(14, min_periods=5).mean().iloc[-2])
+                                    if not (_atr > 0):
+                                        _atr = float((rth_bars["High"] - rth_bars["Low"]).mean())
+                                except Exception:
+                                    _atr = 0.0
+                                stop_buf = float(os.getenv("A4_STOP_BUFFER_ATR", "0.25")) * _atr
+
                                 # Guard: Ensure last_closed candle completed AFTER the position was opened
                                 # A 5-minute candle timestamp in Webull marks the start of the bar.
                                 # The trade was entered during entry_dt. The candle that was forming at entry_dt
@@ -1356,7 +1367,7 @@ class PaperTrader:
                                         continue
 
                                     # 2. Structural Stop (Early Invalidation: 5m candle closes below VWAP or PMH)
-                                    if c_vwap and (c_close < c_vwap):
+                                    if c_vwap and (c_close < c_vwap - stop_buf):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
                                             f"5m Candle Closed Below VWAP (Close=${c_close:.2f} < VWAP=${c_vwap:.2f})"
@@ -1364,7 +1375,7 @@ class PaperTrader:
                                         positions_to_close.append((trade, "structural_stop_vwap", current_price, current_qty))
                                         continue
 
-                                    if pmh and (c_close < pmh):
+                                    if pmh and (c_close < pmh - stop_buf):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (PMH Invalidation) on {trade['ticker']} | "
                                             f"5m Candle Closed Below PMH (Close=${c_close:.2f} < PMH=${pmh:.2f})"
@@ -1392,7 +1403,7 @@ class PaperTrader:
                                         continue
 
                                     # 2. Structural Stop (Early Invalidation: 5m candle closes above VWAP or PML)
-                                    if c_vwap and (c_close > c_vwap):
+                                    if c_vwap and (c_close > c_vwap + stop_buf):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
                                             f"5m Candle Closed Above VWAP (Close=${c_close:.2f} > VWAP=${c_vwap:.2f})"
@@ -1400,7 +1411,7 @@ class PaperTrader:
                                         positions_to_close.append((trade, "structural_stop_vwap", current_price, current_qty))
                                         continue
 
-                                    if pml and (c_close > pml):
+                                    if pml and (c_close > pml + stop_buf):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (PML Invalidation) on {trade['ticker']} | "
                                             f"5m Candle Closed Above PML (Close=${c_close:.2f} > PML=${pml:.2f})"
