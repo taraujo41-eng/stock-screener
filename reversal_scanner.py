@@ -1495,7 +1495,7 @@ def find_best_option(ticker, signal_type, last_price, min_dte=None, max_dte=None
         if max_spread_dollars is None:
             max_spread_dollars = float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30"))
         if max_spread_pct is None:
-            max_spread_pct = float(os.getenv("OPTIONS_MAX_SPREAD_PCT", "2.0"))
+            max_spread_pct = float(os.getenv("OPTIONS_MAX_SPREAD_PCT", "6.0"))
 
         chain_meta = fetch_options_chain(ticker)
         valid_exps = []
@@ -1584,11 +1584,13 @@ def find_best_option(ticker, signal_type, last_price, min_dte=None, max_dte=None
                 iv_val = (c.get("impliedVolatility") or 0.35)
                 iv_pct = iv_val * 100.0 if iv_val < 5.0 else iv_val
 
-                # Spread filter: Bid-Ask Spread MUST be <= max_spread_dollars ($0.30 default across 0-30 DTE)
+                # Spread filter: Bid-Ask Spread MUST satisfy both dollar cap ($0.30 default) and percentage cap (6.0% default)
                 effective_max_spread = max_spread_dollars
                 if dte_days >= 7:
                     effective_max_spread = max(effective_max_spread, 0.30)
                 if spread > effective_max_spread:
+                    continue
+                if max_spread_pct and max_spread_pct > 0 and spread_pct > max_spread_pct:
                     continue
                 spread_ok = True
 
@@ -1602,7 +1604,7 @@ def find_best_option(ticker, signal_type, last_price, min_dte=None, max_dte=None
 
                 # Scoring Formula
                 delta_fit = max(0.2, 1.0 - abs(est_delta - 0.52) * 2.5)
-                spread_fit = max(0.2, 1.0 - (spread_pct / max(1.0, max_spread_pct * 3)))
+                spread_fit = max(0.2, 1.0 - (spread_pct / max(1.0, max_spread_pct * 1.5)))
                 ideal_dte = 14.0
                 dte_fit = max(0.2, 1.0 - abs(dte_days - ideal_dte) / 20.0)
                 liq_base = min(10000, oi + (vol * 2))

@@ -2671,8 +2671,12 @@ function renderPaperTradeLog(data) {
       const entryTimeFormatted = formatTradeDateTime(t.entry_time);
       const exitTimeFormatted = formatTradeDateTime(t.exit_time);
       const reasonBadge = t.exit_reason === 'take_profit' ? '🎯 Take Profit' : 
+                          t.exit_reason === 'profit_target_2r' ? '🎯 2R Target' :
+                          t.exit_reason === 'profit_target_2r_partial' ? '🎯 2R Partial' :
+                          t.exit_reason === 'ema8_whole_candle_runner' ? '🏁 8EMA Runner' :
                           t.exit_reason === 'trailing_stop' ? '🛡️ Trailing Stop' :
                           t.exit_reason === 'breakeven_stop' ? '🔒 Breakeven' :
+                          (t.exit_reason === 'stock_breakeven_stop' || t.exit_reason === 'breakeven_runner_stop') ? '🔒 Stock BE' :
                           t.exit_reason === 'time_stop' ? '⌛ Time Stop' :
                           t.exit_reason === 'stop_loss' ? '🛑 Stop Loss' :
                           t.exit_reason === 'eod_close' ? '🕓 EOD Close' : (t.exit_reason || 'Closed');

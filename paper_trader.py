@@ -133,12 +133,12 @@ class PaperTrader:
         self.stop_loss_pct = _cfg("PAPER_STOP_LOSS_PCT", "20", float)
         self.take_profit_vwap = _cfg("PAPER_TAKE_PROFIT_VWAP", "false", bool)
         self.vwap_min_profit_pct = _cfg("PAPER_VWAP_MIN_PROFIT_PCT", "5", float)
-        self.take_profit_pct = _cfg("PAPER_TAKE_PROFIT_PCT", "20", float)
+        self.take_profit_pct = _cfg("PAPER_TAKE_PROFIT_PCT", "0", float)
         self.use_strategy_vwap_exits = _cfg("PAPER_USE_STRATEGY_VWAP_EXITS", "true", bool)
-        self.trailing_stop_enabled = _cfg("PAPER_TRAILING_STOP_ENABLED", "true", bool)
+        self.trailing_stop_enabled = _cfg("PAPER_TRAILING_STOP_ENABLED", "false", bool)
         self.trailing_stop_activation_pct = _cfg("PAPER_TRAILING_STOP_ACTIVATION_PCT", "10.0", float)
         self.trailing_stop_callback_pct = _cfg("PAPER_TRAILING_STOP_CALLBACK_PCT", "3.0", float)
-        self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "5.0", float)
+        self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "0", float)
         self.max_hold_minutes = _cfg("PAPER_MAX_HOLD_MINUTES", "0", int)
         self.earliest_trade_mins = _cfg("EARLIEST_TRADE_TIME_MINS", "595", int)
         self.latest_trade_mins = _cfg("LATEST_TRADE_TIME_MINS", "750", int)
@@ -748,7 +748,7 @@ class PaperTrader:
                 target_delta_max=0.60,
                 min_oi=500,
                 max_spread_dollars=float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30")),
-                max_spread_pct=2.0
+                max_spread_pct=float(os.getenv("OPTIONS_MAX_SPREAD_PCT", "6.0"))
             )
 
             # If no market option found and force=True, synthesize a realistic contract
@@ -1116,7 +1116,7 @@ class PaperTrader:
             entry_opt_price = float(trade_record.get("entry_price", 0.0) or 0.0)
             reason_lower = str(reason).lower()
             is_adverse_stop = (
-                reason_lower not in ("trailing_stop", "breakeven_stop", "time_stop")
+                reason_lower not in ("trailing_stop", "breakeven_stop", "stock_breakeven_stop", "breakeven_runner_stop", "time_stop")
                 and any(s in reason_lower for s in ("stop_loss", "hard_emergency_stop", "structural_stop", "emergency", "loss"))
             )
             if not is_rt and is_adverse_stop and exit_price is not None and entry_opt_price > 0 and exit_price > entry_opt_price:
@@ -1370,6 +1370,7 @@ class PaperTrader:
                                 tp_2r = trade.get("tp2_target") or trade.get("tp1_target")
                                 pmh = trade.get("pmh")
                                 pml = trade.get("pml")
+                                entry_stock = trade.get("stock_price_at_entry")
                                 curr_stock_price = float(rth_bars["Close"].iloc[-1])
                                 current_qty = trade.get("quantity", 1)
 
@@ -1383,7 +1384,40 @@ class PaperTrader:
                                         positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
                                         continue
 
-                                    # 2. Structural Stop (Early Invalidation: 5m candle closes below VWAP or PMH)
+                                    # 2. Profit Target (2:1 Asymmetry / 2R)
+                                    if tp_2r and (c_high >= tp_2r or curr_stock_price >= tp_2r):
+                                        logger.info(
+                                            f"[PaperTrader] 🎯 2:1 PROFIT TARGET HIT on {trade['ticker']} | "
+                                            f"Target=${tp_2r:.2f} reached (Candle High=${c_high:.2f}, Current=${curr_stock_price:.2f})"
+                                        )
+                                        positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
+                                        continue
+
+                                    # 3. Stock-Level 1R Breakeven Stop (immune to option spread/IV flicker)
+                                    r_dist = (
+                                        ((tp_2r - entry_stock) / 2.0)
+                                        if (tp_2r and entry_stock and tp_2r > entry_stock)
+                                        else ((entry_stock - hard_sl) if (hard_sl and entry_stock and entry_stock > hard_sl) else 0.0)
+                                    )
+                                    target_1r = (entry_stock + r_dist) if r_dist > 0 else None
+                                    if trade.get("stock_be_locked"):
+                                        if entry_stock and (c_low <= entry_stock or curr_stock_price <= entry_stock):
+                                            logger.info(
+                                                f"[PaperTrader] 🛡️ STOCK 1R BREAKEVEN STOP on {trade['ticker']} | "
+                                                f"Stock Low=${c_low:.2f}, Current=${curr_stock_price:.2f} <= Entry=${entry_stock:.2f}"
+                                            )
+                                            positions_to_close.append((trade, "stock_breakeven_stop", current_price, current_qty))
+                                            continue
+                                    elif target_1r and (c_high >= target_1r or curr_stock_price >= target_1r):
+                                        trade["stock_be_locked"] = True
+                                        trade["breakeven_locked"] = True
+                                        trade_log_dirty = True
+                                        logger.info(
+                                            f"[PaperTrader] 🔒 STOCK 1R BREAKEVEN LOCKED for {trade['ticker']} "
+                                            f"(1R Target=${target_1r:.2f} reached -> stock stop moved to Entry=${entry_stock:.2f})"
+                                        )
+
+                                    # 4. Structural Stop (Early Invalidation: 5m candle closes below VWAP or PMH)
                                     if c_vwap and (c_close < c_vwap - stop_buf):
                                         logger.info(
                                             f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
@@ -1400,20 +1434,10 @@ class PaperTrader:
                                         positions_to_close.append((trade, "structural_stop_pmh", current_price, current_qty))
                                         continue
 
-                                    # 3. Profit Target (2:1 Asymmetry / 2R)
-                                    if tp_2r and (c_high >= tp_2r or curr_stock_price >= tp_2r):
-                                        logger.info(
-                                            f"[PaperTrader] 🎯 2:1 PROFIT TARGET HIT on {trade['ticker']} | "
-                                            f"Target=${tp_2r:.2f} reached (Candle High=${c_high:.2f}, Current=${curr_stock_price:.2f})"
-                                        )
-                                        positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
-                                        continue
-
                                 elif sig == "bearish":
                                     is_ff_orb15 = (trade.get("strategy") == "FRESH_FUEL_ORB15_SHORT")
                                     if is_ff_orb15:
                                         # ── Fresh-Fuel 15m ORB Short Exits (H3 Hybrid: 50% @ 2R -> BE -> 50% Whole 5m Candle > 8 EMA) ──
-                                        entry_stock = trade.get("stock_price_at_entry")
                                         if not trade.get("tp1_hit"):
                                             # 1. Hard Stop (VWAP + 0.25 ATR, capped 1.5 ATR)
                                             if hard_sl and (c_high >= hard_sl or curr_stock_price >= hard_sl):
@@ -1471,7 +1495,40 @@ class PaperTrader:
                                             positions_to_close.append((trade, "hard_emergency_stop", current_price, current_qty))
                                             continue
 
-                                        # 2. Structural Stop (Early Invalidation: 5m candle closes above VWAP or PML)
+                                        # 2. Profit Target (2:1 Asymmetry / 2R)
+                                        if tp_2r and (c_low <= tp_2r or curr_stock_price <= tp_2r):
+                                            logger.info(
+                                                f"[PaperTrader] 🎯 2:1 PROFIT TARGET HIT on {trade['ticker']} | "
+                                                f"Target=${tp_2r:.2f} reached (Candle Low=${c_low:.2f}, Current=${curr_stock_price:.2f})"
+                                            )
+                                            positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
+                                            continue
+
+                                        # 3. Stock-Level 1R Breakeven Stop (immune to option spread/IV flicker)
+                                        r_dist = (
+                                            ((entry_stock - tp_2r) / 2.0)
+                                            if (tp_2r and entry_stock and entry_stock > tp_2r)
+                                            else ((hard_sl - entry_stock) if (hard_sl and entry_stock and hard_sl > entry_stock) else 0.0)
+                                        )
+                                        target_1r = (entry_stock - r_dist) if r_dist > 0 else None
+                                        if trade.get("stock_be_locked"):
+                                            if entry_stock and (c_high >= entry_stock or curr_stock_price >= entry_stock):
+                                                logger.info(
+                                                    f"[PaperTrader] 🛡️ STOCK 1R BREAKEVEN STOP on {trade['ticker']} | "
+                                                    f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Entry=${entry_stock:.2f}"
+                                                )
+                                                positions_to_close.append((trade, "stock_breakeven_stop", current_price, current_qty))
+                                                continue
+                                        elif target_1r and (c_low <= target_1r or curr_stock_price <= target_1r):
+                                            trade["stock_be_locked"] = True
+                                            trade["breakeven_locked"] = True
+                                            trade_log_dirty = True
+                                            logger.info(
+                                                f"[PaperTrader] 🔒 STOCK 1R BREAKEVEN LOCKED for {trade['ticker']} "
+                                                f"(1R Target=${target_1r:.2f} reached -> stock stop moved to Entry=${entry_stock:.2f})"
+                                            )
+
+                                        # 4. Structural Stop (Early Invalidation: 5m candle closes above VWAP or PML)
                                         if c_vwap and (c_close > c_vwap + stop_buf):
                                             logger.info(
                                                 f"[PaperTrader] 🛑 STRUCTURAL STOP (VWAP Invalidation) on {trade['ticker']} | "
@@ -1487,15 +1544,6 @@ class PaperTrader:
                                             )
                                             positions_to_close.append((trade, "structural_stop_pml", current_price, current_qty))
                                             continue
-
-                                        # 3. Profit Target (2:1 Asymmetry / 2R)
-                                        if tp_2r and (c_low <= tp_2r or curr_stock_price <= tp_2r):
-                                            logger.info(
-                                                f"[PaperTrader] 🎯 2:1 PROFIT TARGET HIT on {trade['ticker']} | "
-                                                f"Target=${tp_2r:.2f} reached (Candle Low=${c_low:.2f}, Current=${curr_stock_price:.2f})"
-                                            )
-                                            positions_to_close.append((trade, "profit_target_2r", current_price, current_qty))
-                                            continue
                     except Exception as ex:
                         logger.debug(f"[PaperTrader] 5m strategy exit check error for {trade['ticker']}: {ex}")
 
@@ -1510,60 +1558,64 @@ class PaperTrader:
                         positions_to_close.append((trade, "stop_loss", current_price))
                         continue
 
-                # 3. Breakeven Stop Protection (Locks in Breakeven once trade gains >= breakeven_stop_pct)
-                if self.breakeven_stop_pct > 0:
-                    peak = trade.get("peak_pnl_pct", 0.0)
-                    if peak >= self.breakeven_stop_pct:
-                        if not trade.get("breakeven_locked"):
-                            trade["breakeven_locked"] = True
-                            trade_log_dirty = True
-                            logger.info(f"[PaperTrader] 🔒 BREAKEVEN LOCKED for {trade['ticker']} (Peak: +{peak:.1f}% >= +{self.breakeven_stop_pct}%)")
+                # 3-5. Option-% Breakeven, Take-Profit, and Trailing Stops
+                # Disabled when strategy stock-chart exits are active so spread/IV noise does not
+                # prematurely clip trades before 2R or override FF-ORB15's 2R->BE->8EMA runner logic.
+                if not getattr(self, "use_strategy_vwap_exits", False):
+                    # 3. Breakeven Stop Protection (Locks in Breakeven once trade gains >= breakeven_stop_pct)
+                    if self.breakeven_stop_pct > 0:
+                        peak = trade.get("peak_pnl_pct", 0.0)
+                        if peak >= self.breakeven_stop_pct:
+                            if not trade.get("breakeven_locked"):
+                                trade["breakeven_locked"] = True
+                                trade_log_dirty = True
+                                logger.info(f"[PaperTrader] 🔒 BREAKEVEN LOCKED for {trade['ticker']} (Peak: +{peak:.1f}% >= +{self.breakeven_stop_pct}%)")
 
-                        if pnl_pct <= 0.0:
-                            logger.info(
-                                f"[PaperTrader] 🛡️ BREAKEVEN STOP triggered on {trade['ticker']} | "
-                                f"Peak was +{peak:.1f}%, now {pnl_pct:+.1f}% <= 0.0% | Exiting to protect capital."
-                            )
-                            positions_to_close.append((trade, "breakeven_stop", current_price))
-                            continue
+                            if pnl_pct <= 0.0:
+                                logger.info(
+                                    f"[PaperTrader] 🛡️ BREAKEVEN STOP triggered on {trade['ticker']} | "
+                                    f"Peak was +{peak:.1f}%, now {pnl_pct:+.1f}% <= 0.0% | Exiting to protect capital."
+                                )
+                                positions_to_close.append((trade, "breakeven_stop", current_price))
+                                continue
 
-                # 4. Option Take-Profit Target (Always active when option hits profit target)
-                if current_price and entry_price > 0 and self.take_profit_pct > 0:
-                    if pnl_pct >= self.take_profit_pct:
-                        current_qty = trade.get("quantity", 1)
-                        if current_qty > 1 and not trade.get("tp1_hit"):
-                            trade["tp1_hit"] = True
-                            trade["runner_active"] = True
-                            trade["breakeven_locked"] = True
-                            trade_log_dirty = True
-                            scale_qty = max(1, current_qty // 2)
-                            logger.info(
-                                f"[PaperTrader] 🎯 TAKE-PROFIT (Scaled 50%) on {trade['ticker']} | "
-                                f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%. "
-                                f"Scaling out {scale_qty} contract(s). Runner protected by trailing stop."
-                            )
-                            positions_to_close.append((trade, "take_profit_scaled", current_price, scale_qty))
-                            continue
-                        elif not trade.get("runner_active"):
-                            logger.info(
-                                f"[PaperTrader] 🎯 TAKE-PROFIT (+{self.take_profit_pct:.1f}% Option Target Reached) on {trade['ticker']} | "
-                                f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%"
-                            )
-                            positions_to_close.append((trade, "take_profit", current_price))
-                            continue
+                    # 4. Option Take-Profit Target (Always active when option hits profit target)
+                    if current_price and entry_price > 0 and self.take_profit_pct > 0:
+                        if pnl_pct >= self.take_profit_pct:
+                            current_qty = trade.get("quantity", 1)
+                            if current_qty > 1 and not trade.get("tp1_hit"):
+                                trade["tp1_hit"] = True
+                                trade["runner_active"] = True
+                                trade["breakeven_locked"] = True
+                                trade_log_dirty = True
+                                scale_qty = max(1, current_qty // 2)
+                                logger.info(
+                                    f"[PaperTrader] 🎯 TAKE-PROFIT (Scaled 50%) on {trade['ticker']} | "
+                                    f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%. "
+                                    f"Scaling out {scale_qty} contract(s). Runner protected by trailing stop."
+                                )
+                                positions_to_close.append((trade, "take_profit_scaled", current_price, scale_qty))
+                                continue
+                            elif not trade.get("runner_active"):
+                                logger.info(
+                                    f"[PaperTrader] 🎯 TAKE-PROFIT (+{self.take_profit_pct:.1f}% Option Target Reached) on {trade['ticker']} | "
+                                    f"Entry: ${entry_price:.2f} → Bid: ${current_price:.2f} | Gain: +{pnl_pct:.1f}% >= +{self.take_profit_pct}%"
+                                )
+                                positions_to_close.append((trade, "take_profit", current_price))
+                                continue
 
-                # 5. Trailing Stop Protection
-                if self.trailing_stop_enabled and trade.get("peak_pnl_pct", 0) >= self.trailing_stop_activation_pct:
-                    peak = trade["peak_pnl_pct"]
-                    min_floor = 0.5 if trade.get("breakeven_locked") else 0.0
-                    stop_floor_pct = max(min_floor, peak - self.trailing_stop_callback_pct)
-                    if pnl_pct <= stop_floor_pct:
-                        logger.info(
-                            f"[PaperTrader] 🛡️ TRAILING STOP triggered on {trade['ticker']} | "
-                            f"Peak: +{peak:.1f}% → Now: {pnl_pct:+.1f}% (Floor: +{stop_floor_pct:.1f}%) | Locking in gains"
-                        )
-                        positions_to_close.append((trade, "trailing_stop", current_price))
-                        continue
+                    # 5. Trailing Stop Protection
+                    if self.trailing_stop_enabled and trade.get("peak_pnl_pct", 0) >= self.trailing_stop_activation_pct:
+                        peak = trade["peak_pnl_pct"]
+                        min_floor = 0.5 if trade.get("breakeven_locked") else 0.0
+                        stop_floor_pct = max(min_floor, peak - self.trailing_stop_callback_pct)
+                        if pnl_pct <= stop_floor_pct:
+                            logger.info(
+                                f"[PaperTrader] 🛡️ TRAILING STOP triggered on {trade['ticker']} | "
+                                f"Peak: +{peak:.1f}% → Now: {pnl_pct:+.1f}% (Floor: +{stop_floor_pct:.1f}%) | Locking in gains"
+                            )
+                            positions_to_close.append((trade, "trailing_stop", current_price))
+                            continue
 
                 # 5. Take-Profit @ VWAP (Requires Option Profitability Gate)
                 if self.take_profit_vwap and trade.get("vwap_target"):

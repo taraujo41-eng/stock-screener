@@ -501,7 +501,7 @@ def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=Non
             target_delta_max=0.60,
             min_oi=500,
             max_spread_dollars=float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30")),
-            max_spread_pct=2.0
+            max_spread_pct=float(os.getenv("OPTIONS_MAX_SPREAD_PCT", "6.0"))
         )
         if opt_info:
             opt_str = f"{opt_info.get('exp', '')} ${opt_info.get('strike', '')} {opt_info.get('type', '')} (@${opt_info.get('mid', 0):.2f}) [DTE:{opt_info.get('dte')} Δ:{opt_info.get('est_delta', '0.50')} OI:{opt_info.get('oi', 'N/A')}]"
@@ -811,7 +811,7 @@ def evaluate_ticker_process(ticker, df):
                             target_delta_max=0.60,
                             min_oi=500,
                             max_spread_dollars=float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30")),
-                            max_spread_pct=2.0,
+                            max_spread_pct=float(os.getenv("OPTIONS_MAX_SPREAD_PCT", "6.0")),
                         )
                     except Exception as ex:
                         logger.debug(f"Option search error (FF ORB15) for {ticker}: {ex}")
@@ -857,6 +857,12 @@ def evaluate_ticker_process(ticker, df):
                             'suggested_option': best_ff_opt,
                             'strategy': "FRESH_FUEL_ORB15_SHORT",
                         }
+                    else:
+                        logger.info(
+                            f"[{ticker}] ⚠️ BEARISH Fresh-Fuel 15m ORB Short detected @ ${close_price:.2f} "
+                            f"(Gap {gap_pct:.1f}%, <OR15L ${or15_low:.2f}, {leader_name} < VWAP), "
+                            f"but no liquid 0-30 DTE option contract found."
+                        )
 
         if not in_a4_window:
             return None
@@ -948,7 +954,7 @@ def evaluate_ticker_process(ticker, df):
                 target_delta_max=0.60,
                 min_oi=500,
                 max_spread_dollars=float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30")),
-                max_spread_pct=2.0
+                max_spread_pct=float(os.getenv("OPTIONS_MAX_SPREAD_PCT", "6.0"))
             )
         except Exception as ex:
             logger.debug(f"Option search error for {ticker}: {ex}")
