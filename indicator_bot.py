@@ -495,7 +495,7 @@ def trigger_alerts(ticker, action, signal_type, last_price, vwap_target, rsi=Non
             ticker,
             signal_type,
             last_price,
-            min_dte=int(os.getenv("OPTIONS_MIN_DTE", "0")),
+            min_dte=int(os.getenv("OPTIONS_MIN_DTE", "7")),
             max_dte=int(os.getenv("OPTIONS_MAX_DTE", "30")),
             target_delta_min=0.45,
             target_delta_max=0.60,
@@ -805,7 +805,7 @@ def evaluate_ticker_process(ticker, df):
                             ticker=ticker,
                             signal_type="bearish",
                             last_price=close_price,
-                            min_dte=int(os.getenv("OPTIONS_MIN_DTE", "0")),
+                            min_dte=int(os.getenv("OPTIONS_MIN_DTE", "7")),
                             max_dte=int(os.getenv("OPTIONS_MAX_DTE", "30")),
                             target_delta_min=0.45,
                             target_delta_max=0.60,
@@ -861,7 +861,7 @@ def evaluate_ticker_process(ticker, df):
                         logger.info(
                             f"[{ticker}] ⚠️ BEARISH Fresh-Fuel 15m ORB Short detected @ ${close_price:.2f} "
                             f"(Gap {gap_pct:.1f}%, <OR15L ${or15_low:.2f}, {leader_name} < VWAP), "
-                            f"but no liquid 0-30 DTE option contract found."
+                            f"but no liquid {os.getenv('OPTIONS_MIN_DTE', '7')}-{os.getenv('OPTIONS_MAX_DTE', '30')} DTE option contract found."
                         )
 
         if not in_a4_window:
@@ -948,7 +948,7 @@ def evaluate_ticker_process(ticker, df):
                 ticker=ticker,
                 signal_type=signal_type,
                 last_price=close_price,
-                min_dte=int(os.getenv("OPTIONS_MIN_DTE", "0")),
+                min_dte=int(os.getenv("OPTIONS_MIN_DTE", "7")),
                 max_dte=int(os.getenv("OPTIONS_MAX_DTE", "30")),
                 target_delta_min=0.45,
                 target_delta_max=0.60,
@@ -960,7 +960,7 @@ def evaluate_ticker_process(ticker, df):
             logger.debug(f"Option search error for {ticker}: {ex}")
 
         if not best_opt:
-            logger.info(f"[{ticker}] ⚠️ {signal_type.upper()} A4 Trend Pullback detected @ ${close_price:.2f}, but no liquid 0-30 DTE option contract found.")
+            logger.info(f"[{ticker}] ⚠️ {signal_type.upper()} A4 Trend Pullback detected @ ${close_price:.2f}, but no liquid {os.getenv('OPTIONS_MIN_DTE', '7')}-{os.getenv('OPTIONS_MAX_DTE', '30')} DTE option contract found.")
             return None
 
         # 7. A+ Scoring Formula (RVOL + Dual-Index Alignment + Trend Stack + Strong Close)

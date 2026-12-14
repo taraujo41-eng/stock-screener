@@ -742,7 +742,7 @@ class PaperTrader:
                 ticker,
                 signal_type,
                 last_price,
-                min_dte=int(os.getenv("OPTIONS_MIN_DTE", "0")),
+                min_dte=int(os.getenv("OPTIONS_MIN_DTE", "7")),
                 max_dte=int(os.getenv("OPTIONS_MAX_DTE", "30")),
                 target_delta_min=0.45,
                 target_delta_max=0.60,
@@ -785,6 +785,13 @@ class PaperTrader:
             # Hard Spread Gate: enforce maximum spread limit ($0.30 across 0-30 DTE)
             opt_spread = float(best.get("spread", 0))
             opt_dte = int(best.get("dte", 0))
+            min_allowed_dte = int(os.getenv("OPTIONS_MIN_DTE", "7"))
+            if opt_dte < min_allowed_dte and not force:
+                logger.warning(
+                    f"[PaperTrader] ⛔ Blocked entry on {ticker}: Option {best.get('symbol')} "
+                    f"DTE={opt_dte} is below minimum {min_allowed_dte} DTE."
+                )
+                return None
             max_allowed_spread = float(os.getenv("OPTIONS_MAX_SPREAD_DOLLARS", "0.30"))
             if opt_dte >= 7:
                 max_allowed_spread = max(max_allowed_spread, 0.30)
@@ -845,9 +852,15 @@ class PaperTrader:
             available_funds = self.get_available_funds()
             single_cost = ask_price * 100
             desired_qty = max(1, self.max_contracts)
-            if single_cost * desired_qty > available_funds:
-                order_qty = max(1, int(available_funds // single_cost))
-                logger.info(f"[PaperTrader] Sizing down {ticker} from {desired_qty} to {order_qty} contract(s) to fit available funds (${available_funds:.2f})")
+            effective_budget = available_funds
+            if self.max_risk_per_trade > 0 and not force:
+                effective_budget = min(available_funds, self.max_risk_per_trade)
+            if single_cost > 0 and single_cost * desired_qty > effective_budget:
+                order_qty = max(1, int(effective_budget // single_cost))
+                logger.info(
+                    f"[PaperTrader] Sizing down {ticker} from {desired_qty} to {order_qty} contract(s) "
+                    f"to fit per-trade budget (${effective_budget:.2f}; available=${available_funds:.2f}, max_risk=${self.max_risk_per_trade:.0f})"
+                )
             else:
                 order_qty = desired_qty
 
@@ -1347,23 +1360,40 @@ class PaperTrader:
                                 # The trade was entered during entry_dt. The candle that was forming at entry_dt
                                 # is the entry candle. We MUST NOT evaluate any candle from before entry or the entry candle itself!
                                 # The first candle to evaluate is the NEXT completed 5-minute candle (candle_dt > entry_dt).
+                                candle_dt = None
+                                try:
+                                    candle_ts = last_closed.name
+                                    if hasattr(candle_ts, "tzinfo") and candle_ts.tzinfo is not None:
+                                        candle_dt = candle_ts.tz_convert(ny_tz)
+                                    elif hasattr(candle_ts, "replace"):
+                                        candle_dt = candle_ts.replace(tzinfo=ny_tz)
+                                    else:
+                                        candle_dt = candle_ts
+                                except Exception:
+                                    candle_dt = None
+
                                 entry_time_str = trade.get("entry_time")
                                 if entry_time_str:
                                     try:
                                         entry_dt = datetime.fromisoformat(entry_time_str)
-                                        candle_ts = last_closed.name
-                                        if hasattr(candle_ts, "tzinfo") and candle_ts.tzinfo is not None:
-                                            candle_dt = candle_ts.tz_convert(ny_tz)
-                                        else:
-                                            candle_dt = candle_ts.replace(tzinfo=ny_tz) if hasattr(candle_ts, "replace") else candle_ts
-                                        
-                                        # If candle started at or before the entry timestamp, it is NOT the next candle!
-                                        # Only evaluate completed candles that started strictly AFTER entry.
-                                        if candle_dt <= entry_dt:
+                                        if candle_dt is None or candle_dt <= entry_dt:
                                             continue
                                     except Exception as ex:
                                         logger.warning(f"[PaperTrader] Candle timing check error: {ex} — skipping exit check for safety")
                                         continue
+
+                                def _candle_is_after(c_dt, iso_ts):
+                                    if not iso_ts:
+                                        return True
+                                    if c_dt is None:
+                                        return False
+                                    try:
+                                        ref_dt = datetime.fromisoformat(iso_ts)
+                                        if ref_dt.tzinfo is None:
+                                            ref_dt = ref_dt.replace(tzinfo=ny_tz)
+                                        return c_dt > ref_dt
+                                    except Exception:
+                                        return False
 
                                 # ── PMB Strategy Exits (Nov 9-13 Winning Criteria: Structural Invalidation & 2:1 Asymmetry) ──
                                 hard_sl = trade.get("stop_loss")
@@ -1401,7 +1431,8 @@ class PaperTrader:
                                     )
                                     target_1r = (entry_stock + r_dist) if r_dist > 0 else None
                                     if trade.get("stock_be_locked"):
-                                        if entry_stock and (c_low <= entry_stock or curr_stock_price <= entry_stock):
+                                        use_closed_candle = _candle_is_after(candle_dt, trade.get("stock_be_locked_at"))
+                                        if entry_stock and ((use_closed_candle and c_low <= entry_stock) or curr_stock_price <= entry_stock):
                                             logger.info(
                                                 f"[PaperTrader] 🛡️ STOCK 1R BREAKEVEN STOP on {trade['ticker']} | "
                                                 f"Stock Low=${c_low:.2f}, Current=${curr_stock_price:.2f} <= Entry=${entry_stock:.2f}"
@@ -1411,6 +1442,7 @@ class PaperTrader:
                                     elif target_1r and (c_high >= target_1r or curr_stock_price >= target_1r):
                                         trade["stock_be_locked"] = True
                                         trade["breakeven_locked"] = True
+                                        trade["stock_be_locked_at"] = datetime.now(ny_tz).isoformat()
                                         trade_log_dirty = True
                                         logger.info(
                                             f"[PaperTrader] 🔒 STOCK 1R BREAKEVEN LOCKED for {trade['ticker']} "
@@ -1452,6 +1484,7 @@ class PaperTrader:
                                                 if current_qty > 1:
                                                     scale_qty = max(1, current_qty // 2)
                                                     trade["tp1_hit"] = True
+                                                    trade["tp1_hit_at"] = datetime.now(ny_tz).isoformat()
                                                     trade["runner_active"] = True
                                                     trade["breakeven_locked"] = True
                                                     trade_log_dirty = True
@@ -1469,8 +1502,9 @@ class PaperTrader:
                                                     continue
                                         else:
                                             # Runner active after 2R partial:
+                                            use_closed_candle = _candle_is_after(candle_dt, trade.get("tp1_hit_at"))
                                             # 1. Stock Breakeven Stop at entry_stock
-                                            if entry_stock and (c_high >= entry_stock or curr_stock_price >= entry_stock):
+                                            if entry_stock and ((use_closed_candle and c_high >= entry_stock) or curr_stock_price >= entry_stock):
                                                 logger.info(
                                                     f"[PaperTrader] 🛡️ FF-ORB15 RUNNER BREAKEVEN STOP on {trade['ticker']} | "
                                                     f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Entry=${entry_stock:.2f}"
@@ -1478,7 +1512,7 @@ class PaperTrader:
                                                 positions_to_close.append((trade, "breakeven_runner_stop", current_price, current_qty))
                                                 continue
                                             # 2. Strict Whole 5m Candle strictly above 8 EMA (c_low > c_ema8)
-                                            if c_ema8 and (c_low > c_ema8):
+                                            if use_closed_candle and c_ema8 and (c_low > c_ema8):
                                                 logger.info(
                                                     f"[PaperTrader] 🏁 FF-ORB15 RUNNER 8 EMA WHOLE-CANDLE EXIT on {trade['ticker']} | "
                                                     f"Complete 5m candle above 8 EMA (Low=${c_low:.2f} > 8EMA=${c_ema8:.2f})"
@@ -1512,7 +1546,8 @@ class PaperTrader:
                                         )
                                         target_1r = (entry_stock - r_dist) if r_dist > 0 else None
                                         if trade.get("stock_be_locked"):
-                                            if entry_stock and (c_high >= entry_stock or curr_stock_price >= entry_stock):
+                                            use_closed_candle = _candle_is_after(candle_dt, trade.get("stock_be_locked_at"))
+                                            if entry_stock and ((use_closed_candle and c_high >= entry_stock) or curr_stock_price >= entry_stock):
                                                 logger.info(
                                                     f"[PaperTrader] 🛡️ STOCK 1R BREAKEVEN STOP on {trade['ticker']} | "
                                                     f"Stock High=${c_high:.2f}, Current=${curr_stock_price:.2f} >= Entry=${entry_stock:.2f}"
@@ -1522,6 +1557,7 @@ class PaperTrader:
                                         elif target_1r and (c_low <= target_1r or curr_stock_price <= target_1r):
                                             trade["stock_be_locked"] = True
                                             trade["breakeven_locked"] = True
+                                            trade["stock_be_locked_at"] = datetime.now(ny_tz).isoformat()
                                             trade_log_dirty = True
                                             logger.info(
                                                 f"[PaperTrader] 🔒 STOCK 1R BREAKEVEN LOCKED for {trade['ticker']} "

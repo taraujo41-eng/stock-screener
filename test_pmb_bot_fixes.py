@@ -267,6 +267,301 @@ class TestPaperTraderExitAndAlertFixes(unittest.TestCase):
         finally:
             indicator_bot._last_delayed_options_alert_time = orig_ts
 
+    def _make_full_pt(self, max_contracts=2, max_risk_per_trade=1400.0, available_funds=3000.0):
+        import paper_trader
+        pt = self._make_pt()
+        pt.enabled = True
+        pt.starting_balance = available_funds
+        pt.max_contracts = max_contracts
+        pt.max_risk_per_trade = max_risk_per_trade
+        pt.max_open_positions = 3
+        pt.max_daily_trades = 5
+        pt.min_entry_interval_secs = 0
+        pt.stop_loss_pct = 20.0
+        pt.take_profit_vwap = False
+        pt.take_profit_pct = 0.0
+        pt.use_strategy_vwap_exits = True
+        pt.trailing_stop_enabled = False
+        pt.breakeven_stop_pct = 0.0
+        pt.max_hold_minutes = 0
+        pt.earliest_trade_mins = 0
+        pt.latest_trade_mins = 0
+        pt.close_before_eod = False
+        pt.cash_settlement_t1 = False
+        pt.allow_delayed_options = True
+        pt.get_available_funds = lambda: available_funds
+        return pt
+
+    def test_stock_be_locked_ignores_same_candle_wick_bearish(self):
+        """CRM #28 regression: locking 1R on 14:05 candle must not stop out on same 14:05 candle's prior high wick."""
+        import paper_trader
+        tz = "America/New_York"
+        pt = self._make_full_pt()
+        trade = {
+            "id": 28,
+            "ticker": "CRM",
+            "option_symbol": "CRM261231P00175000",
+            "strike": 175.0,
+            "type": "PUT",
+            "signal_type": "bearish",
+            "strategy": "PMH_PML_TREND_PULLBACK",
+            "entry_price": 6.20,
+            "quantity": 1,
+            "initial_quantity": 1,
+            "status": "open",
+            "is_realtime": True,
+            "entry_time": "2026-12-09T12:10:14-05:00",
+            "stock_price_at_entry": 177.19,
+            "stop_loss": 178.61,
+            "tp1_target": 174.35,
+            "tp2_target": 174.35,
+            "pml": 179.79,
+        }
+        pt._trade_log["trades"].append(trade)
+        pt._open_positions.append(trade)
+
+        # 14:05 closed bar had High=177.36 (>= entry 177.19) before dropping to Low=175.50 (1R=175.77)
+        bars_1410 = pd.DataFrame([
+            ("2026-12-09 13:50", 177.2, 177.4, 176.8, 177.1, 10000),
+            ("2026-12-09 13:55", 177.1, 177.3, 176.8, 177.2, 10000),
+            ("2026-12-09 14:00", 177.2, 177.4, 176.8, 177.1, 10000),
+            ("2026-12-09 14:05", 177.1, 177.36, 175.50, 175.60, 15000),
+            ("2026-12-09 14:10", 175.6, 175.80, 175.40, 175.53, 5000),
+        ], columns=["ts", "Open", "High", "Low", "Close", "Volume"])
+        bars_1410["ts"] = pd.to_datetime(bars_1410["ts"]).dt.tz_localize(tz)
+        bars_1410 = bars_1410.set_index("ts")
+
+        fake_now_1 = pd.Timestamp("2026-12-09 14:10:12", tz=tz).to_pydatetime()
+        fake_now_2 = pd.Timestamp("2026-12-09 14:10:43", tz=tz).to_pydatetime()
+
+        real_dt = paper_trader.datetime
+        with patch("data_fetcher.fetch_one", return_value=bars_1410), \
+             patch.object(pt, "get_trade_option_quote", return_value={"bid": 6.90, "ask": 7.00, "mid": 6.95}), \
+             patch.object(paper_trader, "_save_trade_log"), \
+             patch.object(pt, "close_position") as mock_close:
+            # First poll at 14:10:12 locks 1R BE
+            with patch("paper_trader.datetime") as mock_dt:
+                mock_dt.now.return_value = fake_now_1
+                mock_dt.fromisoformat.side_effect = real_dt.fromisoformat
+                pt._check_exits()
+            self.assertTrue(trade.get("stock_be_locked"))
+            self.assertIsNotNone(trade.get("stock_be_locked_at"))
+            mock_close.assert_not_called()
+
+            # Second poll 31s later at 14:10:43 on the SAME 14:05 candle must NOT stop out
+            with patch("paper_trader.datetime") as mock_dt:
+                mock_dt.now.return_value = fake_now_2
+                mock_dt.fromisoformat.side_effect = real_dt.fromisoformat
+                pt._check_exits()
+            mock_close.assert_not_called()
+
+            # Third poll on a NEW 14:15 candle whose High >= entry DOES stop out
+            bars_1420 = pd.DataFrame([
+                ("2026-12-09 13:55", 177.1, 177.3, 176.8, 177.2, 10000),
+                ("2026-12-09 14:00", 177.2, 177.4, 176.8, 177.1, 10000),
+                ("2026-12-09 14:05", 177.1, 177.36, 175.50, 175.60, 15000),
+                ("2026-12-09 14:15", 176.5, 177.30, 176.40, 177.10, 12000),
+                ("2026-12-09 14:20", 177.1, 177.15, 176.90, 177.05, 5000),
+            ], columns=["ts", "Open", "High", "Low", "Close", "Volume"])
+            bars_1420["ts"] = pd.to_datetime(bars_1420["ts"]).dt.tz_localize(tz)
+            bars_1420 = bars_1420.set_index("ts")
+            with patch("data_fetcher.fetch_one", return_value=bars_1420):
+                pt._check_exits()
+            mock_close.assert_called_once()
+            self.assertEqual(mock_close.call_args[1]["reason"], "stock_breakeven_stop")
+
+    def test_stock_be_locked_ignores_same_candle_wick_bullish(self):
+        """Bullish mirror: locking 1R on a candle with Low <= entry must not stop out on same candle."""
+        import paper_trader
+        tz = "America/New_York"
+        pt = self._make_full_pt()
+        trade = {
+            "id": 201,
+            "ticker": "META",
+            "option_symbol": "META261218C00680000",
+            "strike": 680.0,
+            "type": "CALL",
+            "signal_type": "bullish",
+            "strategy": "PMH_PML_TREND_PULLBACK",
+            "entry_price": 13.45,
+            "quantity": 1,
+            "initial_quantity": 1,
+            "status": "open",
+            "is_realtime": True,
+            "entry_time": "2026-12-11T10:26:51-05:00",
+            "stock_price_at_entry": 674.78,
+            "stop_loss": 668.37,
+            "tp1_target": 687.60,
+            "tp2_target": 687.60,
+            "pmh": 664.52,
+        }
+        pt._trade_log["trades"].append(trade)
+        pt._open_positions.append(trade)
+
+        bars = pd.DataFrame([
+            ("2026-12-11 10:50", 674.0, 675.0, 673.5, 674.5, 10000),
+            ("2026-12-11 10:55", 674.5, 675.0, 673.5, 674.0, 10000),
+            ("2026-12-11 11:00", 674.0, 675.0, 673.5, 674.9, 10000),
+            ("2026-12-11 11:05", 674.9, 681.50, 674.50, 681.00, 15000),
+            ("2026-12-11 11:10", 681.0, 681.50, 680.50, 681.20, 5000),
+        ], columns=["ts", "Open", "High", "Low", "Close", "Volume"])
+        bars["ts"] = pd.to_datetime(bars["ts"]).dt.tz_localize(tz)
+        bars = bars.set_index("ts")
+
+        fake_now_1 = pd.Timestamp("2026-12-11 11:10:10", tz=tz).to_pydatetime()
+        fake_now_2 = pd.Timestamp("2026-12-11 11:10:40", tz=tz).to_pydatetime()
+
+        real_dt = paper_trader.datetime
+        with patch("data_fetcher.fetch_one", return_value=bars), \
+             patch.object(pt, "get_trade_option_quote", return_value={"bid": 15.0, "ask": 15.2, "mid": 15.1}), \
+             patch.object(paper_trader, "_save_trade_log"), \
+             patch.object(pt, "close_position") as mock_close:
+            with patch("paper_trader.datetime") as mock_dt:
+                mock_dt.now.return_value = fake_now_1
+                mock_dt.fromisoformat.side_effect = real_dt.fromisoformat
+                pt._check_exits()
+            self.assertTrue(trade.get("stock_be_locked"))
+            mock_close.assert_not_called()
+
+            with patch("paper_trader.datetime") as mock_dt:
+                mock_dt.now.return_value = fake_now_2
+                mock_dt.fromisoformat.side_effect = real_dt.fromisoformat
+                pt._check_exits()
+            mock_close.assert_not_called()
+
+    def test_ff_orb15_runner_ignores_same_candle_after_2r_partial(self):
+        """FF-ORB15: 2R partial sets tp1_hit_at so same candle cannot immediately trigger runner exit."""
+        import paper_trader
+        tz = "America/New_York"
+        pt = self._make_full_pt()
+        trade = {
+            "id": 202,
+            "ticker": "MSTR",
+            "option_symbol": "MSTR261218P00067000",
+            "strike": 67.0,
+            "type": "PUT",
+            "signal_type": "bearish",
+            "strategy": "FRESH_FUEL_ORB15_SHORT",
+            "entry_price": 4.80,
+            "quantity": 2,
+            "initial_quantity": 2,
+            "status": "open",
+            "is_realtime": True,
+            "entry_time": "2026-12-10T10:08:28-05:00",
+            "stock_price_at_entry": 66.59,
+            "stop_loss": 67.77,
+            "tp1_target": 64.23,
+            "tp2_target": 64.23,
+            "tp1_hit": False,
+        }
+        pt._trade_log["trades"].append(trade)
+        pt._open_positions.append(trade)
+
+        bars = pd.DataFrame([
+            ("2026-12-10 12:40", 65.2, 65.4, 64.9, 65.1, 10000),
+            ("2026-12-10 12:45", 65.1, 65.3, 64.8, 65.0, 10000),
+            ("2026-12-10 12:50", 65.0, 65.2, 64.5, 64.6, 10000),
+            ("2026-12-10 12:55", 64.6, 67.0, 64.10, 64.20, 15000),
+            ("2026-12-10 13:00", 64.2, 64.4, 64.00, 64.25, 5000),
+        ], columns=["ts", "Open", "High", "Low", "Close", "Volume"])
+        bars["ts"] = pd.to_datetime(bars["ts"]).dt.tz_localize(tz)
+        bars = bars.set_index("ts")
+
+        fake_now_1 = pd.Timestamp("2026-12-10 13:00:10", tz=tz).to_pydatetime()
+        fake_now_2 = pd.Timestamp("2026-12-10 13:00:40", tz=tz).to_pydatetime()
+
+        real_dt = paper_trader.datetime
+        with patch("data_fetcher.fetch_one", return_value=bars), \
+             patch.object(pt, "get_trade_option_quote", return_value={"bid": 5.75, "ask": 5.85, "mid": 5.80}), \
+             patch.object(paper_trader, "_save_trade_log"), \
+             patch.object(pt, "close_position") as mock_close:
+            with patch("paper_trader.datetime") as mock_dt:
+                mock_dt.now.return_value = fake_now_1
+                mock_dt.fromisoformat.side_effect = real_dt.fromisoformat
+                pt._check_exits()
+            self.assertTrue(trade.get("tp1_hit"))
+            self.assertIsNotNone(trade.get("tp1_hit_at"))
+            self.assertEqual(mock_close.call_count, 1)
+            self.assertEqual(mock_close.call_args[1]["reason"], "profit_target_2r_partial")
+
+            # Simulate partial close reducing quantity to 1
+            trade["quantity"] = 1
+            mock_close.reset_mock()
+
+            # Second poll on SAME 12:55 candle (High=67.0 >= entry 66.59) must NOT trigger breakeven_runner_stop
+            with patch("paper_trader.datetime") as mock_dt:
+                mock_dt.now.return_value = fake_now_2
+                mock_dt.fromisoformat.side_effect = real_dt.fromisoformat
+                pt._check_exits()
+            mock_close.assert_not_called()
+
+    def test_position_sizing_caps_contracts_by_max_risk_per_trade(self):
+        """Per-trade $1400 cap sizes down $7.25 contracts to 1, keeps $3.75 at 2, and rejects $15.00."""
+        import paper_trader
+        pt = self._make_full_pt(max_contracts=2, max_risk_per_trade=1400.0, available_funds=3000.0)
+
+        # $15.00 ask -> $1500 > $1400 -> rejected by _check_risk_limits
+        ok, reason = pt._check_risk_limits(15.00)
+        self.assertFalse(ok)
+        self.assertIn("max risk", reason.lower())
+
+        # $7.25 ask -> $725 * 2 = $1450 > $1400 -> sized down to 1 contract
+        opt_725 = {
+            "symbol": "NVDA261218P00130000",
+            "tickerId": "SIM_NVDA",
+            "strike": 130.0,
+            "type": "PUT",
+            "exp": "Dec 18",
+            "exp_date": "2026-12-18",
+            "dte": 10,
+            "bid": 7.15,
+            "ask": 7.25,
+            "mid": 7.20,
+            "spread": 0.10,
+            "spread_pct": 1.4,
+            "quote_source": "Webull_Authenticated",
+            "is_realtime": True,
+        }
+        with patch("reversal_scanner.find_best_option", return_value=opt_725), \
+             patch.object(paper_trader, "_save_trade_log"):
+            res1 = pt.place_option_order("NVDA", "bearish", 130.0)
+        self.assertIsNotNone(res1)
+        self.assertEqual(res1["initial_quantity"], 1)
+
+        # $3.75 ask -> $375 * 2 = $750 <= $1400 -> keeps 2 contracts
+        opt_375 = dict(opt_725, symbol="AAPL261218P00267000", tickerId="SIM_AAPL", bid=3.70, ask=3.75, mid=3.72, spread=0.05)
+        with patch("reversal_scanner.find_best_option", return_value=opt_375), \
+             patch.object(paper_trader, "_save_trade_log"):
+            res2 = pt.place_option_order("AAPL", "bearish", 267.0)
+        self.assertIsNotNone(res2)
+        self.assertEqual(res2["initial_quantity"], 2)
+
+    def test_min_dte_gate_blocks_below_7_dte(self):
+        """Defensive DTE gate in place_option_order blocks 0 DTE options under default OPTIONS_MIN_DTE=7."""
+        import paper_trader
+        pt = self._make_full_pt()
+        opt_0dte = {
+            "symbol": "MSFT261209P00460000",
+            "tickerId": "SIM_MSFT",
+            "strike": 460.0,
+            "type": "PUT",
+            "exp": "Dec 09",
+            "exp_date": "2026-12-09",
+            "dte": 0,
+            "bid": 2.20,
+            "ask": 2.26,
+            "mid": 2.23,
+            "spread": 0.06,
+            "spread_pct": 2.7,
+            "quote_source": "Webull_Authenticated",
+            "is_realtime": True,
+        }
+        with patch.dict(os.environ, {"OPTIONS_MIN_DTE": "7"}), \
+             patch("reversal_scanner.find_best_option", return_value=opt_0dte), \
+             patch.object(paper_trader, "_save_trade_log"):
+            res = pt.place_option_order("MSFT", "bearish", 460.62)
+        self.assertIsNone(res)
+
 
 if __name__ == "__main__":
     unittest.main()
