@@ -696,8 +696,8 @@ def evaluate_ticker_process(ticker, df):
             dt_ny = last_dt
         mins_from_midnight = dt_ny.hour * 60 + dt_ny.minute
         earliest_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "595"))  # 09:55 AM ET (A4)
-        latest_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "750"))      # 12:30 PM ET (A4)
-        ff_enabled = os.getenv("FF_ORB15_ENABLED", "true").lower() in ("true", "1", "yes")
+        latest_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "720"))      # 12:00 PM ET (A4)
+        ff_enabled = os.getenv("FF_ORB15_ENABLED", "false").lower() in ("true", "1", "yes")
         ff_start_mins = int(os.getenv("FF_ORB15_START_MINS", "590"))       # 09:50 AM ET
         ff_end_mins = int(os.getenv("FF_ORB15_END_MINS", "660"))           # 11:00 AM ET
         in_a4_window = (earliest_mins <= mins_from_midnight <= latest_mins)
@@ -1154,7 +1154,7 @@ def bot_loop():
             now = datetime.now(ny_tz)
             current_mins = now.hour * 60 + now.minute
             earliest_trade_mins = int(os.getenv("EARLIEST_TRADE_TIME_MINS", "595"))  # 9:55 AM ET (A4)
-            ff_enabled = os.getenv("FF_ORB15_ENABLED", "true").lower() in ("true", "1", "yes")
+            ff_enabled = os.getenv("FF_ORB15_ENABLED", "false").lower() in ("true", "1", "yes")
             ff_start_mins = int(os.getenv("FF_ORB15_START_MINS", "590"))           # 9:50 AM ET (Fresh-Fuel ORB15)
             scan_start_mins = min(earliest_trade_mins, ff_start_mins) if ff_enabled else earliest_trade_mins
             if current_mins < scan_start_mins:
@@ -1193,7 +1193,7 @@ def bot_loop():
             except Exception:
                 pass
 
-            latest_trade_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "750"))  # 12:30 PM ET cutoff
+            latest_trade_mins = int(os.getenv("LATEST_TRADE_TIME_MINS", "720"))  # 12:00 PM ET cutoff
             if current_mins > latest_trade_mins:
                 close_hr = latest_trade_mins // 60
                 close_mn = latest_trade_mins % 60

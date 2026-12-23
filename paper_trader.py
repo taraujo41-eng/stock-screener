@@ -138,10 +138,10 @@ class PaperTrader:
         self.trailing_stop_enabled = _cfg("PAPER_TRAILING_STOP_ENABLED", "false", bool)
         self.trailing_stop_activation_pct = _cfg("PAPER_TRAILING_STOP_ACTIVATION_PCT", "10.0", float)
         self.trailing_stop_callback_pct = _cfg("PAPER_TRAILING_STOP_CALLBACK_PCT", "3.0", float)
-        self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "0", float)
+        self.breakeven_stop_pct = _cfg("PAPER_BREAKEVEN_STOP_PCT", "10", float)
         self.max_hold_minutes = _cfg("PAPER_MAX_HOLD_MINUTES", "0", int)
         self.earliest_trade_mins = _cfg("EARLIEST_TRADE_TIME_MINS", "595", int)
-        self.latest_trade_mins = _cfg("LATEST_TRADE_TIME_MINS", "750", int)
+        self.latest_trade_mins = _cfg("LATEST_TRADE_TIME_MINS", "720", int)
         self.close_before_eod = _cfg("PAPER_CLOSE_BEFORE_MARKET_CLOSE", "true", bool)
         self.cash_settlement_t1 = _cfg("PAPER_CASH_SETTLEMENT_T1", "false", bool)
         self.allow_delayed_options = _cfg("ALLOW_DELAYED_OPTIONS_TRADING", "false", bool)
@@ -655,6 +655,14 @@ class PaperTrader:
         if not self.enabled and not force:
             logger.info(f"[PaperTrader] Paper trading disabled — skipping {ticker}")
             return None
+
+        # Guard: Ticker blacklist (e.g., IWM, INTC)
+        if not force:
+            blacklist_raw = os.getenv("BOT_TICKER_BLACKLIST", "IWM,INTC")
+            blacklist = {t.strip().upper() for t in blacklist_raw.split(",") if t.strip()}
+            if ticker.strip().upper() in blacklist:
+                logger.info(f"[PaperTrader] 🚫 {ticker} is in BOT_TICKER_BLACKLIST — skipping")
+                return None
 
         if not self._logged_in:
             if not self.login():
@@ -1594,27 +1602,28 @@ class PaperTrader:
                         positions_to_close.append((trade, "stop_loss", current_price))
                         continue
 
-                # 3-5. Option-% Breakeven, Take-Profit, and Trailing Stops
+                # 3. Option-% Breakeven Stop Protection (always active when configured)
+                # Prevents +10%+ winners from round-tripping into losses.
+                if self.breakeven_stop_pct > 0:
+                    peak = trade.get("peak_pnl_pct", 0.0)
+                    if peak >= self.breakeven_stop_pct:
+                        if not trade.get("breakeven_locked"):
+                            trade["breakeven_locked"] = True
+                            trade_log_dirty = True
+                            logger.info(f"[PaperTrader] 🔒 BREAKEVEN LOCKED for {trade['ticker']} (Peak: +{peak:.1f}% >= +{self.breakeven_stop_pct}%)")
+
+                        if pnl_pct <= 0.0:
+                            logger.info(
+                                f"[PaperTrader] 🛡️ BREAKEVEN STOP triggered on {trade['ticker']} | "
+                                f"Peak was +{peak:.1f}%, now {pnl_pct:+.1f}% <= 0.0% | Exiting to protect capital."
+                            )
+                            positions_to_close.append((trade, "breakeven_stop", current_price))
+                            continue
+
+                # 4-5. Option-% Take-Profit and Trailing Stops
                 # Disabled when strategy stock-chart exits are active so spread/IV noise does not
                 # prematurely clip trades before 2R or override FF-ORB15's 2R->BE->8EMA runner logic.
                 if not getattr(self, "use_strategy_vwap_exits", False):
-                    # 3. Breakeven Stop Protection (Locks in Breakeven once trade gains >= breakeven_stop_pct)
-                    if self.breakeven_stop_pct > 0:
-                        peak = trade.get("peak_pnl_pct", 0.0)
-                        if peak >= self.breakeven_stop_pct:
-                            if not trade.get("breakeven_locked"):
-                                trade["breakeven_locked"] = True
-                                trade_log_dirty = True
-                                logger.info(f"[PaperTrader] 🔒 BREAKEVEN LOCKED for {trade['ticker']} (Peak: +{peak:.1f}% >= +{self.breakeven_stop_pct}%)")
-
-                            if pnl_pct <= 0.0:
-                                logger.info(
-                                    f"[PaperTrader] 🛡️ BREAKEVEN STOP triggered on {trade['ticker']} | "
-                                    f"Peak was +{peak:.1f}%, now {pnl_pct:+.1f}% <= 0.0% | Exiting to protect capital."
-                                )
-                                positions_to_close.append((trade, "breakeven_stop", current_price))
-                                continue
-
                     # 4. Option Take-Profit Target (Always active when option hits profit target)
                     if current_price and entry_price > 0 and self.take_profit_pct > 0:
                         if pnl_pct >= self.take_profit_pct:
