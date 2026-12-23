@@ -658,7 +658,7 @@ class PaperTrader:
 
         # Guard: Ticker blacklist (e.g., IWM, INTC)
         if not force:
-            blacklist_raw = os.getenv("BOT_TICKER_BLACKLIST", "IWM,INTC")
+            blacklist_raw = os.getenv("BOT_TICKER_BLACKLIST", "")
             blacklist = {t.strip().upper() for t in blacklist_raw.split(",") if t.strip()}
             if ticker.strip().upper() in blacklist:
                 logger.info(f"[PaperTrader] 🚫 {ticker} is in BOT_TICKER_BLACKLIST — skipping")
