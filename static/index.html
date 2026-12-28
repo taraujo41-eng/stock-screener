@@ -32,7 +32,7 @@
         </div>
         <div class="header__titles">
           <h1 class="header__title">Stock Scanner</h1>
-          <p class="header__subtitle" id="headerSubtitle">3-SD BB &amp; 5m PMB Scanner</p>
+          <p class="header__subtitle" id="headerSubtitle">2.5-SD BB &amp; 5m PMB Scanner</p>
         </div>
       </div>
       <div class="header-actions">
@@ -55,7 +55,7 @@
     <div id="scannerView">
       <!-- Compact Scanner Mode Line -->
       <div class="mode-info">
-        <p class="mode-desc" id="modeDesc">All Scanners → Bot List • 3-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)</p>
+        <p class="mode-desc" id="modeDesc">All Scanners → Bot List • 2.5-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)</p>
       </div>
 
       <!-- Market Sentiment Live Card -->
@@ -122,10 +122,10 @@
 
       <!-- Scan Buttons Grid -->
       <div class="scan-grid">
-        <button class="scan-btn" id="scanBtn" onclick="runScan('watchlist')" title="3-SD Bollinger Band Scanner (Bot Tickers): Lower/Upper 3-SD Touches &amp; Pierces with Liquidity, Volume Spike &amp; RSI Filters">
+        <button class="scan-btn" id="scanBtn" onclick="runScan('watchlist')" title="2.5-SD Bollinger Band Scanner (Bot Tickers): Lower/Upper 2.5-SD Touches &amp; Pierces with Liquidity, Volume Spike &amp; RSI Filters">
           <div class="scan-btn__spinner"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          <span class="scan-btn__text">3-SD BB Scan</span>
+          <span class="scan-btn__text">2.5-SD BB Scan</span>
         </button>
         <button class="scan-btn scan-btn--top50" id="scanTop50Btn" onclick="runScan('top50')">
           <div class="scan-btn__spinner"></div>
@@ -225,7 +225,7 @@
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
           </div>
           <div class="empty-state__title">Ready to scan</div>
-          <div class="empty-state__text">Choose a mode above to scan your tickers<br>for 3-SD Bollinger Band &amp; 5m PMB setups</div>
+          <div class="empty-state__text">Choose a mode above to scan your tickers<br>for 2.5-SD Bollinger Band &amp; 5m PMB setups</div>
         </div>
       </div>
     </div>
@@ -742,21 +742,21 @@
     </div>
   </div>
 
-  <!-- 3-SD Bollinger Band Criteria & Settings Modal Overlay -->
+  <!-- 2.5-SD Bollinger Band Criteria & Settings Modal Overlay -->
   <div class="modal-overlay hidden" id="criteriaModal">
     <div class="modal modal--criteria">
       <div class="modal__header">
-        <span class="modal__title">3-SD Bollinger Band Criteria &amp; Settings</span>
+        <span class="modal__title">2.5-SD Bollinger Band Criteria &amp; Settings</span>
         <button class="modal__close" onclick="closeCriteriaModal()">&times;</button>
       </div>
       <div class="modal__content criteria-modal-content">
 
         <div class="criteria-sec">
-          <div class="criteria-sec__title">[1] Core 3-SD Band &amp; Trigger Logic (Daily Chart)</div>
+          <div class="criteria-sec__title">[1] Core 2.5-SD Band &amp; Trigger Logic (Daily Chart)</div>
           <ul class="criteria-sec__list">
             <li><strong>Basis &amp; Bands:</strong> <code>basis = SMA(close, length)</code>, <code>dev = SD(close, length)</code>, <code>Upper = basis + mult × dev</code>, <code>Lower = basis − mult × dev</code></li>
-            <li><strong>Lower 3-SD Touch / Pierce (Reversion Watch):</strong> Triggers when <code>low ≤ lower_band</code> or <code>close &lt; lower_band</code></li>
-            <li><strong>Upper 3-SD Touch / Pierce (Extension Watch):</strong> Triggers when <code>high ≥ upper_band</code> or <code>close &gt; upper_band</code></li>
+            <li><strong>Lower 2.5-SD Touch / Pierce (Reversion Watch):</strong> Triggers when <code>low ≤ lower_band</code> or <code>close &lt; lower_band</code></li>
+            <li><strong>Upper 2.5-SD Touch / Pierce (Extension Watch):</strong> Triggers when <code>high ≥ upper_band</code> or <code>close &gt; upper_band</code></li>
             <li><strong>Liquidity Guards:</strong> Requires <code>close ≥ min_price</code> and <code>SMA(volume, length) ≥ min_avg_volume</code></li>
           </ul>
         </div>
@@ -776,8 +776,8 @@
               <span>Scan Mode</span>
               <select id="bbScanMode">
                 <option value="both">Both Bands</option>
-                <option value="lower">Lower 3-SD Only</option>
-                <option value="upper">Upper 3-SD Only</option>
+                <option value="lower">Lower 2.5-SD Only</option>
+                <option value="upper">Upper 2.5-SD Only</option>
               </select>
             </label>
             <label class="bb-config-field">
@@ -896,6 +896,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=9.2"></script>
+  <script src="/app.js?v=9.3"></script>
 </body>
 </html>

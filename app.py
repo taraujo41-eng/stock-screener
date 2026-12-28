@@ -675,7 +675,7 @@ def scan_watchlist():
         cfg = normalize_bb_config(merged)
 
     scan_progress["phase_label"] = (
-        f"Initiating Bot List 3-SD Bollinger Band scan ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})..."
+        f"Initiating Bot List {cfg['mult']:g}-SD Bollinger Band scan ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})..."
     )
 
     def _run():
@@ -720,7 +720,7 @@ def scan_watchlist():
             _release_scan()
 
     threading.Thread(target=_run, daemon=False).start()
-    return jsonify({"ok": True, "scan_id": scan_id, "bb_config": cfg, "message": "Watchlist 3-SD Bollinger Band scan started"})
+    return jsonify({"ok": True, "scan_id": scan_id, "bb_config": cfg, "message": f"Watchlist {cfg['mult']:g}-SD Bollinger Band scan started"})
 
 @app.route("/api/scan/watchlist/log", methods=["GET"])
 def get_scan_debug_log():

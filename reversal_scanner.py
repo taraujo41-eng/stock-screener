@@ -5424,7 +5424,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
         cfg = normalize_bb_config(bb_config)
         scan_subtitle = (
-            f"3-SD Bollinger Bands ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})"
+            f"{cfg['mult']:g}-SD Bollinger Bands ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})"
         )
         print(f"  [{scan_title}] Running {scan_subtitle}...")
 
@@ -5444,7 +5444,7 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
 
         for i, sym in enumerate(tickers):
             pct = 35 + int((i / total) * 60) if total else 95
-            _update_progress("analyzing", f"Analyzing {prefix} ({i+1}/{total}): {sym} (3-SD Bollinger Band)...", i, total, ticker=sym, found=len(results), pct=pct)
+            _update_progress("analyzing", f"Analyzing {prefix} ({i+1}/{total}): {sym} ({cfg['mult']:g}-SD Bollinger Band)...", i, total, ticker=sym, found=len(results), pct=pct)
             try:
                 df = candle_data.get(sym)
                 if df is None or df.empty:

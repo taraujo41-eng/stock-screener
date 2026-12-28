@@ -36,8 +36,8 @@ function fmtEta(seconds) {
 function updateModeDesc() {
   const desc = document.getElementById("modeDesc");
   const subtitle = document.getElementById("headerSubtitle");
-  if (desc) desc.textContent = "All Scanners → Bot List • 3-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)";
-  if (subtitle) subtitle.textContent = "3-SD BB & 5m PMB Scanner";
+  if (desc) desc.textContent = "All Scanners → Bot List • 2.5-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)";
+  if (subtitle) subtitle.textContent = "2.5-SD BB & 5m PMB Scanner";
 }
 
 function showBBConfigMsg(msg, isError = false) {
@@ -115,7 +115,7 @@ async function saveWatchlistBBConfig(runAfterSave = false) {
       throw new Error(data.error || "Failed to save 3-SD BB settings");
     }
     populateBBConfigForm(data.config);
-    showBBConfigMsg("3-SD Bollinger Band settings saved.");
+    showBBConfigMsg("2.5-SD Bollinger Band settings saved.");
     if (runAfterSave) {
       closeCriteriaModal();
       runScan("watchlist");
@@ -137,7 +137,7 @@ async function resetWatchlistBBConfig() {
       throw new Error(data.error || "Failed to reset settings");
     }
     populateBBConfigForm(data.config);
-    showBBConfigMsg("Reset to default 3-SD Bollinger Band settings.");
+    showBBConfigMsg("Reset to default 2.5-SD Bollinger Band settings.");
   } catch (e) {
     showBBConfigMsg(e.message, true);
   }
@@ -252,7 +252,7 @@ async function fetchLiveMarketSentiment(force = false, isBackground = false) {
 
 async function loadLastWatchlistScan() {
   const scanBtn = document.getElementById("scanBtn");
-  if (scanBtn) scanBtn.querySelector(".scan-btn__text").textContent = "📋 3-SD BB Scan (Bot List)";
+  if (scanBtn) scanBtn.querySelector(".scan-btn__text").textContent = "📋 2.5-SD BB Scan (Bot List)";
   try {
     showSkeleton();
     const res = await fetch("/api/scan/watchlist/results");
@@ -271,8 +271,8 @@ async function loadLastWatchlistScan() {
   document.getElementById("results").innerHTML = `
     <div class="empty-state">
       <div class="empty-state__icon">🎯</div>
-      <div class="empty-state__title">3-SD Bollinger Band Scanner Ready</div>
-      <div class="empty-state__text">Tap <b>3-SD BB Scan (Bot List)</b> to scan your Bot List for Lower &amp; Upper 3-Standard-Deviation Bollinger Band touches/pierces<br>(Adjustable via <b>Rules</b>: length, SD mult, price/volume liquidity, volume spike &amp; RSI)</div>
+      <div class="empty-state__title">2.5-SD Bollinger Band Scanner Ready</div>
+      <div class="empty-state__text">Tap <b>2.5-SD BB Scan (Bot List)</b> to scan your Bot List for Lower &amp; Upper 2.5-Standard-Deviation Bollinger Band touches/pierces<br>(Adjustable via <b>Rules</b>: length, SD mult, price/volume liquidity, volume spike &amp; RSI)</div>
     </div>
   `;
   hideAuxUI();
@@ -1270,7 +1270,8 @@ function displayResults(data) {
   } else if (data.mode === "watchlist") {
     const bbCfg = data.bb_config;
     const cfgHint = bbCfg ? ` (${bbCfg.length} SMA ± ${bbCfg.mult}σ, ${bbCfg.scan_mode})` : "";
-    badge.textContent = `🎯 3-SD Bollinger Band — Bot List${cfgHint}${scannedSuffix} (${data.count || 0} setups)`;
+    const sdLabel = bbCfg ? `${bbCfg.mult}-SD` : "2.5-SD";
+    badge.textContent = `🎯 ${sdLabel} Bollinger Band — Bot List${cfgHint}${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.tickers_scanned) {
     badge.textContent = `Scanned ${data.tickers_scanned.toLocaleString()} tickers`;
@@ -1340,7 +1341,7 @@ function displayResults(data) {
         <div class="empty-state">
           <div class="empty-state__icon">📋</div>
           <div class="empty-state__title">Ready to scan</div>
-          <div class="empty-state__text">Click <b>3-SD BB Scan</b>, <b>RSI Divergence</b>, or any scanner above to scan your 48 Bot Tickers.</div>
+          <div class="empty-state__text">Click <b>2.5-SD BB Scan</b>, <b>RSI Divergence</b>, or any scanner above to scan your 48 Bot Tickers.</div>
         </div>
       `;
       hideAuxUI();
@@ -1356,7 +1357,7 @@ function displayResults(data) {
       emptyText = "No options meeting all criteria right now.";
     } else if (currentResultMode === "watchlist") {
       emptyTitle = "All clear";
-      emptyText = "No 3-SD Bollinger Band touches or pierces matched your current Watchlist filters.";
+      emptyText = "No 2.5-SD Bollinger Band touches or pierces matched your current Watchlist filters.";
     } else {
       emptyTitle = "All clear";
       emptyText = "No reversal setups found right now.";
