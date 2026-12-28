@@ -27,7 +27,7 @@ import pandas as pd
 DEFAULT_BB_3SD_CONFIG = {
     # Core Bollinger Band parameters
     "length": 20,                  # SMA & Standard Deviation lookback period
-    "mult": 3.0,                   # Standard deviation multiplier (3.0 = 3-SD)
+    "mult": 2.5,                   # Standard deviation multiplier (2.5 = 2.5-SD)
 
     # Noise & Liquidity filters
     "min_price": 5.0,              # Minimum close price ($5.00+) to filter penny stocks
@@ -108,7 +108,7 @@ def normalize_bb_config(overrides=None):
 
     return {
         "length": _to_int(raw.get("length"), 20, min_val=2, max_val=250),
-        "mult": round(_to_float(raw.get("mult"), 3.0, min_val=0.5, max_val=6.0), 2),
+        "mult": round(_to_float(raw.get("mult"), 2.5, min_val=0.5, max_val=6.0), 2),
         "min_price": round(_to_float(raw.get("min_price"), 5.0, min_val=0.0, max_val=100000.0), 2),
         "min_avg_volume": _to_int(raw.get("min_avg_volume"), 500000, min_val=0, max_val=1_000_000_000),
         "scan_mode": mode,
@@ -125,7 +125,7 @@ def normalize_bb_config(overrides=None):
 # ==============================================================================
 # 2. CORE INDICATOR & BAND CALCULATIONS
 # ==============================================================================
-def compute_bb_3sd_indicators(df, length=20, mult=3.0, rsi_length=14):
+def compute_bb_3sd_indicators(df, length=20, mult=2.5, rsi_length=14):
     """
     Calculate Bollinger Bands (SMA basis ± mult * population SD), Volume SMA,
     and Wilder's RSI on a copy of `df`.
@@ -278,11 +278,11 @@ def analyze_3sd_bollinger_band(ticker, df, config=None, market_sentiment=None):
         direction = "Bullish"
         setup_type = f"Lower {mult:g}-SD BB Reversion"
         if close_px < lower_band:
-            triggered_condition = "Lower 3-SD Pierce (Close < Lower)"
+            triggered_condition = f"Lower {mult:g}-SD Pierce (Close < Lower)"
         elif cfg["require_close_inside"]:
-            triggered_condition = "Lower 3-SD Rejection (Close Inside)"
+            triggered_condition = f"Lower {mult:g}-SD Rejection (Close Inside)"
         else:
-            triggered_condition = "Lower 3-SD Touch (Low <= Lower)"
+            triggered_condition = f"Lower {mult:g}-SD Touch (Low <= Lower)"
         entry_px = round(close_px, 2)
         profit_target_px = round(basis, 2)
         stop_loss_px = round(max(0.01, low_px - (0.5 * dev)), 2)
@@ -290,11 +290,11 @@ def analyze_3sd_bollinger_band(ticker, df, config=None, market_sentiment=None):
         direction = "Bearish"
         setup_type = f"Upper {mult:g}-SD BB Extension"
         if close_px > upper_band:
-            triggered_condition = "Upper 3-SD Pierce (Close > Upper)"
+            triggered_condition = f"Upper {mult:g}-SD Pierce (Close > Upper)"
         elif cfg["require_close_inside"]:
-            triggered_condition = "Upper 3-SD Rejection (Close Inside)"
+            triggered_condition = f"Upper {mult:g}-SD Rejection (Close Inside)"
         else:
-            triggered_condition = "Upper 3-SD Touch (High >= Upper)"
+            triggered_condition = f"Upper {mult:g}-SD Touch (High >= Upper)"
         entry_px = round(close_px, 2)
         profit_target_px = round(basis, 2)
         stop_loss_px = round(high_px + (0.5 * dev), 2)
@@ -332,7 +332,7 @@ def analyze_3sd_bollinger_band(ticker, df, config=None, market_sentiment=None):
         pass
 
     bar_ts = _format_bar_timestamp(ind.index[-1])
-    tech_trend = "Oversold (< -3σ)" if is_long else "Overbought (> +3σ)"
+    tech_trend = f"Oversold (< -{mult:g}σ)" if is_long else f"Overbought (> +{mult:g}σ)"
     sent_align = "Neutral / Mean Reversion"
     if market_sentiment and isinstance(market_sentiment, dict):
         mkt_bull = bool(market_sentiment.get("is_bullish"))
@@ -540,7 +540,7 @@ def main():
     parser = argparse.ArgumentParser(description="3-SD Bollinger Band Scanner")
     parser.add_argument("--tickers", nargs="*", help="Tickers to scan (defaults to watchlist.json)")
     parser.add_argument("--length", type=int, default=DEFAULT_BB_3SD_CONFIG["length"], help="BB SMA/SD length (default: 20)")
-    parser.add_argument("--mult", type=float, default=DEFAULT_BB_3SD_CONFIG["mult"], help="SD multiplier (default: 3.0)")
+    parser.add_argument("--mult", type=float, default=DEFAULT_BB_3SD_CONFIG["mult"], help="SD multiplier (default: 2.5)")
     parser.add_argument("--min-price", type=float, default=DEFAULT_BB_3SD_CONFIG["min_price"], help="Min close price (default: 5.0)")
     parser.add_argument("--min-avg-volume", type=int, default=DEFAULT_BB_3SD_CONFIG["min_avg_volume"], help="Min SMA(volume) (default: 500000)")
     parser.add_argument("--scan-mode", choices=["lower", "upper", "both"], default=DEFAULT_BB_3SD_CONFIG["scan_mode"])

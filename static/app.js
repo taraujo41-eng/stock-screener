@@ -77,7 +77,7 @@ function readBBConfigForm() {
   };
   return {
     length: num("bbLength", 20),
-    mult: num("bbMult", 3.0),
+    mult: num("bbMult", 2.5),
     scan_mode: document.getElementById("bbScanMode")?.value || "both",
     min_price: num("bbMinPrice", 5.0),
     min_avg_volume: num("bbMinAvgVol", 500000),
@@ -422,7 +422,7 @@ function buildCard(item, index) {
     const zVal = item["Z_Score"] !== undefined ? `${item["Z_Score"] > 0 ? '+' : ''}${Number(item["Z_Score"]).toFixed(2)}σ` : "—";
     const zCls = isLowerBand ? "tech-chip__value--green" : "tech-chip__value--red";
     const bbLen = item["BB Length"] || 20;
-    const bbMult = item["BB Mult"] || 3;
+    const bbMult = item["BB Mult"] || 2.5;
     const rsiLen = item["RSI Length"] || 14;
     const upperStr = item["BB Upper"] !== undefined ? `$${Number(item["BB Upper"]).toFixed(2)}` : "—";
     const midStr = item["BB Middle"] !== undefined ? `$${Number(item["BB Middle"]).toFixed(2)}` : "—";
