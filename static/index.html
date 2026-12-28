@@ -55,7 +55,7 @@
     <div id="scannerView">
       <!-- Compact Scanner Mode Line -->
       <div class="mode-info">
-        <p class="mode-desc" id="modeDesc">All Scanners → Bot List • 2.5-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)</p>
+        <p class="mode-desc" id="modeDesc">All Scanners → Bot List • 2.5-SD BB (Daily &amp; 15m Intraday) • PMB (5m)</p>
       </div>
 
       <!-- Market Sentiment Live Card -->
@@ -142,10 +142,10 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
           <span class="scan-btn__text">Unusual Options</span>
         </button>
-        <button class="scan-btn scan-btn--retest" id="scanIntradayRetestBtn" onclick="runScan('intraday_retest')" title="Intraday 5m Scan (Bot Tickers): Active VWAP or 8 EMA Retests Above Premarket High &amp; Below Premarket Low">
+        <button class="scan-btn scan-btn--retest" id="scanIntradayRetestBtn" onclick="runScan('intraday_retest')" title="Intraday 15m 2.5-SD Bollinger Band Scanner (Bot Tickers): Lower/Upper 2.5-SD Touches &amp; Pierces on 15-Minute Candles">
           <div class="scan-btn__spinner"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>
-          <span class="scan-btn__text">Intraday VWAP / 8 EMA Retest (PMH / PML)</span>
+          <span class="scan-btn__text">2.5-SD BB Intraday (15m)</span>
         </button>
       </div>
 
@@ -896,6 +896,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=9.3"></script>
+  <script src="/app.js?v=9.4"></script>
 </body>
 </html>

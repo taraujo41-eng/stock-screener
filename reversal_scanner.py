@@ -5481,29 +5481,36 @@ def watchlist_scan(tickers, extended_hours=False, mode="watchlist", bb_config=No
     return df
 
 
-def intraday_retest_scan(tickers, watchlist_set=None, top50_set=None):
+def intraday_retest_scan(tickers, watchlist_set=None, top50_set=None, bb_config=None):
     """
-    Intraday 5-Minute VWAP / 8 EMA Retest Scan (Above PMH & Below PML).
-    Scans combined Watchlist + Bot Tickers for active/recent (last 3 candles)
-    VWAP or 8 EMA retests while holding above Premarket High or below Premarket Low.
+    Intraday 15-Minute 2.5-SD Bollinger Band Scan.
+    Scans Bot Tickers on 15-minute Regular Trading Hours candles for Lower/Upper
+    2.5-SD Bollinger Band touches and pierces.
     """
+    from bb_3sd_scanner import normalize_bb_config, analyze_3sd_bollinger_band
+
     _reset_progress(status="running", mode="intraday_retest")
     scan_progress["status"] = "running"
     scan_progress["mode"] = "intraday_retest"
     start_time = time.time()
 
+    cfg = normalize_bb_config(bb_config)
+    # Scale daily min_avg_volume (~26 fifteen-minute bars per RTH session)
+    intraday_cfg = dict(cfg)
+    intraday_cfg["min_avg_volume"] = max(0, int(cfg.get("min_avg_volume", 500000)) // 26)
+
     total = len(tickers)
     wl_set = set(watchlist_set or [])
     t50_set = set(top50_set or [])
-    print(f"  [Intraday Retest Scan] Scanning {total} tickers for 5m VWAP / 8 EMA retests (Above PMH / Below PML)...")
+    print(f"  [Intraday 15m BB Scan] Scanning {total} tickers for 15m {cfg['mult']:g}-SD Bollinger Band setups ({cfg['length']} SMA ± {cfg['mult']:g}σ)...")
 
     def _on_dl_progress(i, tot, sym):
         pct = int((i / tot) * 35) if tot else 0
-        _update_progress("downloading", f"Downloading Bot List ({i}/{tot}): {sym} (5m candles)...", i, tot, ticker=sym, found=0, pct=pct)
+        _update_progress("downloading", f"Downloading Bot List ({i}/{tot}): {sym} (15m candles)...", i, tot, ticker=sym, found=0, pct=pct)
 
     candle_data = fetch_batch_concurrent(
-        tickers, days=5, max_workers=20,
-        on_progress=_on_dl_progress, delay=0.01, interval="5m", includePrePost="true"
+        tickers, days=10, max_workers=20,
+        on_progress=_on_dl_progress, delay=0.01, interval="15m", includePrePost="false"
     )
 
     market_sentiment = get_market_sentiment(force=True)
@@ -5514,13 +5521,22 @@ def intraday_retest_scan(tickers, watchlist_set=None, top50_set=None):
         pct = 35 + int((i / total) * 60) if total else 95
         _update_progress(
             "analyzing",
-            f"Analyzing Bot List ({i+1}/{total}): {sym} (VWAP / 8 EMA Retest)...",
+            f"Analyzing Bot List ({i+1}/{total}): {sym} (15m {cfg['mult']:g}-SD BB)...",
             i, total, ticker=sym, found=len(results), pct=pct
         )
         try:
             df = candle_data.get(sym)
-            if df is None or len(df) < 5:
+            if df is None or len(df) < cfg["length"]:
                 continue
+
+            # Filter to Regular Trading Hours (09:30 - 16:00) when intraday timestamps are present
+            try:
+                rth_df = df.between_time("09:30", "16:00")
+                if len(rth_df) >= cfg["length"]:
+                    df = rth_df
+            except Exception:
+                pass
+
             in_wl = sym in wl_set
             in_t50 = sym in t50_set
             if in_wl and in_t50:
@@ -5530,30 +5546,36 @@ def intraday_retest_scan(tickers, watchlist_set=None, top50_set=None):
             else:
                 src_tag = "Watchlist"
 
-            r = _analyze_intraday_vwap_ema8_retest(
-                sym, df, source_tag=src_tag, market_sentiment=market_sentiment
+            r = analyze_3sd_bollinger_band(
+                sym, df, config=intraday_cfg, market_sentiment=market_sentiment
             )
             if r:
+                r["Source"] = src_tag
+                r["Timeframe"] = "15m"
+                r["Setup Type"] = f"15m {r['Setup Type']}"
                 results.append(r)
         except Exception as e:
-            print(f"Error analyzing {sym} in Intraday Retest Scan: {e}")
+            print(f"Error analyzing {sym} in Intraday 15m BB Scan: {e}")
             continue
 
     total_time = time.time() - start_time
     scan_progress.update({
         "status": "done", "mode": "intraday_retest", "phase": "complete",
-        "phase_label": f"Done — {len(results)} retest setups found",
+        "phase_label": f"Done — {len(results)} 15m {cfg['mult']:g}-SD BB setups found",
         "current": total, "total": total,
         "found": len(results), "pct": 100, "eta_seconds": 0,
         "market_sentiment": market_sentiment
     })
 
-    print(f"[Done] Intraday Retest Scan: {len(results)} setups found in {total_time:.1f}s")
+    print(f"[Done] Intraday 15m {cfg['mult']:g}-SD BB Scan: {len(results)} setups found in {total_time:.1f}s")
     if not results:
-        return pd.DataFrame()
+        empty_df = pd.DataFrame()
+        empty_df.attrs["bb_config"] = cfg
+        return empty_df
 
-    df = pd.DataFrame(results).sort_values(by=["Score", "Bars Ago"], ascending=[False, True])
+    df = pd.DataFrame(results).sort_values(by=["Score", "Z_Score"], ascending=[False, True])
     df.attrs["market_sentiment"] = market_sentiment
+    df.attrs["bb_config"] = cfg
     return df
 
 

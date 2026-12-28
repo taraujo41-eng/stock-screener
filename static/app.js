@@ -36,7 +36,7 @@ function fmtEta(seconds) {
 function updateModeDesc() {
   const desc = document.getElementById("modeDesc");
   const subtitle = document.getElementById("headerSubtitle");
-  if (desc) desc.textContent = "All Scanners → Bot List • 2.5-SD BB (Daily) • PMB (5m) • Retest (5m VWAP / 8 EMA)";
+  if (desc) desc.textContent = "All Scanners → Bot List • 2.5-SD BB (Daily & 15m Intraday) • PMB (5m)";
   if (subtitle) subtitle.textContent = "2.5-SD BB & 5m PMB Scanner";
 }
 
@@ -1262,7 +1262,10 @@ function displayResults(data) {
     badge.textContent = `🔥 Bot List — PM Breakouts${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "intraday_retest") {
-    badge.textContent = `🎯 Intraday 5m VWAP / 8 EMA Retest — Bot List${scannedSuffix} (${data.count || 0} setups)`;
+    const bbCfg = data.bb_config;
+    const cfgHint = bbCfg ? ` (${bbCfg.length} SMA ± ${bbCfg.mult}σ, ${bbCfg.scan_mode})` : "";
+    const sdLabel = bbCfg ? `${bbCfg.mult}-SD` : "2.5-SD";
+    badge.textContent = `🎯 ${sdLabel} BB Intraday (15m) — Bot List${cfgHint}${scannedSuffix} (${data.count || 0} setups)`;
     badge.classList.remove("hidden");
   } else if (data.mode === "rsidiv") {
     badge.textContent = `📊 Daily RSI Divergence — Bot List${scannedSuffix} (${data.count || 0} setups)`;
@@ -1355,6 +1358,9 @@ function displayResults(data) {
     } else if (isOptions) {
       emptyTitle = "No setups found";
       emptyText = "No options meeting all criteria right now.";
+    } else if (currentResultMode === "intraday_retest") {
+      emptyTitle = "All clear";
+      emptyText = "No 15-minute 2.5-SD Bollinger Band touches or pierces matched your current filters.";
     } else if (currentResultMode === "watchlist") {
       emptyTitle = "All clear";
       emptyText = "No 2.5-SD Bollinger Band touches or pierces matched your current Watchlist filters.";

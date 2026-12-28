@@ -872,16 +872,19 @@ def scan_top50_results():
     return jsonify(results)
 
 
-# ── API: Intraday VWAP / 8 EMA Retest Scan (Above PMH & Below PML) ──
+# ── API: Intraday 15m 2.5-SD Bollinger Band Scan ────────────────────
 
 @app.route("/api/scan/intraday-retest", methods=["POST"])
 def scan_intraday_retest():
-    """Start an intraday 5m VWAP / 8 EMA retest scan (Above PMH & Below PML) on Bot Tickers."""
-    if not _acquire_scan("IntradayRetest-User"):
+    """Start an intraday 15m 2.5-SD Bollinger Band scan on Bot Tickers."""
+    if not _acquire_scan("IntradayBB15m-User"):
         return _scan_conflict_response()
+    cfg = load_watchlist_bb_config()
     scan_id = str(int(time.time() * 1000))
     _reset_progress(status="running", mode="intraday_retest", scan_id=scan_id)
-    scan_progress["phase_label"] = "Initiating Intraday VWAP / 8 EMA Retest scan..."
+    scan_progress["phase_label"] = (
+        f"Initiating 15m {cfg['mult']:g}-SD Bollinger Band scan ({cfg['length']} SMA ± {cfg['mult']:g}σ, mode={cfg['scan_mode']})..."
+    )
 
     def _run():
         try:
@@ -889,12 +892,13 @@ def scan_intraday_retest():
             top50_tickers = load_top50_tickers()
 
             with open("/tmp/scan_debug.log", "a") as f:
-                f.write(f"[{datetime.now()}] Intraday Retest scan started for {len(top50_tickers)} bot tickers\n")
+                f.write(f"[{datetime.now()}] 15m {cfg['mult']:g}-SD BB scan started for {len(top50_tickers)} bot tickers\n")
 
             df = intraday_retest_scan(
                 top50_tickers,
                 watchlist_set=set(),
                 top50_set=set(top50_tickers),
+                bb_config=cfg,
             )
             raw_records = df.to_dict(orient="records") if not df.empty else []
             clean_records = sanitize_for_json(raw_records)
@@ -906,6 +910,7 @@ def scan_intraday_retest():
                 "timestamp": datetime.now(et_tz).strftime("%b %d, %Y  %I:%M %p"),
                 "count": len(clean_records),
                 "tickers_scanned": len(top50_tickers),
+                "bb_config": cfg,
                 "market_sentiment": mkt_sentiment,
                 "results": clean_records,
             }
@@ -914,10 +919,10 @@ def scan_intraday_retest():
             scan_progress["status"] = "done"
             scan_progress["mode"] = "intraday_retest"
             with open("/tmp/scan_debug.log", "a") as f:
-                f.write(f"[{datetime.now()}] Intraday Retest scan completed with {len(clean_records)} signals\n")
+                f.write(f"[{datetime.now()}] 15m {cfg['mult']:g}-SD BB scan completed with {len(clean_records)} signals\n")
         except BaseException as e:
             tb_str = traceback.format_exc()
-            print(f"[Intraday Retest Scan Error] {e}\n{tb_str}")
+            print(f"[Intraday 15m BB Scan Error] {e}\n{tb_str}")
             with open("/tmp/scan_debug.log", "a") as f:
                 f.write(f"[{datetime.now()}] ERROR: {e}\n{tb_str}\n")
             app.config["LAST_INTRADAY_RETEST_RESULTS"] = {"ok": False, "error": str(e), "traceback": tb_str}
@@ -927,7 +932,7 @@ def scan_intraday_retest():
             _release_scan()
 
     threading.Thread(target=_run, daemon=False).start()
-    return jsonify({"ok": True, "scan_id": scan_id, "message": "Intraday VWAP / 8 EMA Retest scan started"})
+    return jsonify({"ok": True, "scan_id": scan_id, "bb_config": cfg, "message": f"Intraday 15m {cfg['mult']:g}-SD Bollinger Band scan started"})
 
 
 @app.route("/api/scan/intraday-retest/results", methods=["GET"])
